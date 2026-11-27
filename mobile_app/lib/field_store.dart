@@ -74,6 +74,7 @@ class FieldStore {
     final response = await http
         .post(
           Uri.parse('${uri.origin}/api/v1/auth/login/'),
+          headers: {'ngrok-skip-browser-warning': '1'},
           body: {'username': username, 'password': password},
         )
         .timeout(const Duration(seconds: 20));
@@ -128,20 +129,24 @@ class FieldStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  Future<void> revoke(Transaction txn, Object? farmId) async {
+    await txn.delete('farms', where: 'id=?', whereArgs: [farmId]);
+    await txn.delete('records', where: 'farm=?', whereArgs: [farmId]);
+    await txn.update(
+      'pending',
+      {'state': 'blocked', 'message': 'Farm access removed.'},
+      where: 'farm=?',
+      whereArgs: [farmId],
+    );
+  }
+
   Future<void> sync() async {
     final scope = (await get('sync/scope/'))['farm_ids'] as List;
     if (closed) return;
     await db.transaction((txn) async {
       for (final row in await txn.query('farms')) {
         if (!scope.contains(row['id'])) {
-          await txn.delete('farms', where: 'id=?', whereArgs: [row['id']]);
-          await txn.delete('records', where: 'farm=?', whereArgs: [row['id']]);
-          await txn.update(
-            'pending',
-            {'state': 'blocked', 'message': 'Farm access removed.'},
-            where: 'farm=?',
-            whereArgs: [row['id']],
-          );
+          await revoke(txn, row['id']);
         }
       }
     });
@@ -154,7 +159,7 @@ class FieldStore {
     }
     for (final row in await db.query(
       'pending',
-      where: "state IN ('pending','retry')",
+      where: "state IN ('pending','retry','upload_failed')",
     )) {
       if (closed) return;
       final key = [row['change_id']];
@@ -167,6 +172,7 @@ class FieldStore {
       );
       if (changed == 0) continue;
       final data = jsonDecode(row['data'] as String) as Json;
+      data.remove('_base');
       final edit = data.containsKey('base_version');
       final path =
           "farms/${row['farm']}/field-observations/${edit ? "${row['id']}/" : ''}";
@@ -212,17 +218,22 @@ class FieldStore {
           await txn.delete('pending', where: 'change_id=?', whereArgs: key);
         });
       } on ApiFailure catch (e) {
+        if (e.body['code'] == 'photo_unavailable') {
+          await db.update(
+            'pending',
+            {
+              'state': 'upload_failed',
+              'message': 'Photo upload failed. Saved for retry.',
+            },
+            where: 'change_id=?',
+            whereArgs: key,
+          );
+          rethrow;
+        }
         if (e.status == 401 || e.status >= 500) rethrow;
         final code = e.body['code'];
         if (code == 'farm_access_lost') {
-          await db.delete('farms', where: 'id=?', whereArgs: [row['farm']]);
-          await db.delete('records', where: 'farm=?', whereArgs: [row['farm']]);
-          await db.update(
-            'pending',
-            {'state': 'blocked', 'message': 'Farm access removed.'},
-            where: 'farm=?',
-            whereArgs: [row['farm']],
-          );
+          await db.transaction((txn) => revoke(txn, row['farm']));
         } else {
           await db.update(
             'pending',

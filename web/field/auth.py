@@ -62,4 +62,3 @@ class Logout(MobileView):
     def post(self, request):
         request.auth.delete()
         return Response(status=204)
-

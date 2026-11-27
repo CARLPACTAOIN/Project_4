@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from rest_framework.exceptions import MethodNotAllowed
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -68,10 +69,14 @@ class Observations(MobileView):
         pager.page_size = 50
         return pager.get_paginated_response(Fields(pager.paginate_queryset(records, request), many=True).data)
 
-    def post(self, request, farm_id):
+    def post(self, request, farm_id, record_id=None):
+        if record_id:
+            raise MethodNotAllowed("POST")
         return self.write(request, farm_id)
 
-    def patch(self, request, farm_id, record_id):
+    def patch(self, request, farm_id, record_id=None):
+        if not record_id:
+            raise MethodNotAllowed("PATCH")
         return self.write(request, farm_id, record_id)
 
     @transaction.atomic
@@ -89,7 +94,7 @@ class Observations(MobileView):
         receipt = Receipt.objects.select_related("observation").filter(user=request.user, change_id=data["change_id"]).first()
         if receipt:
             if receipt.observation_id != target or receipt.observation.farm_id != farm_id or receipt.http_status != (200 if record_id else 201):
-                return error("validation_error", "The change ID belongs to another submission.", 400)
+                return error("validation_error", "The change ID belongs to another submission.", 400, fields={"change_id": ["The change ID belongs to another submission."]})
             return self.ack(receipt)
         record = None
         if record_id:
@@ -99,22 +104,25 @@ class Observations(MobileView):
             if record.author_id != request.user.pk:
                 return error("forbidden", "Only the author can edit this observation.", 403)
             if "base_version" not in data:
-                return error("validation_error", "The saved version is required.", 400)
+                return error("validation_error", "The saved version is required.", 400, fields={"base_version": ["The saved version is required."]})
             if record.version != data["base_version"]:
                 return error("version_conflict", "This observation changed.", 409, current=Fields(record).data)
             if record.review_status != Observation.Status.CORRECTION:
                 return error("forbidden", "This observation is locked for review.", 403)
         elif not target or Observation.objects.filter(pk=target).exists():
-            return error("validation_error", "Provide a new observation ID.", 400)
+            return error("validation_error", "Provide a new observation ID.", 400, fields={"id": ["Provide a new observation ID."]})
         fields = Fields(record, data=request.data, partial=bool(record))
         if not fields.is_valid():
             return error("validation_error", "Check the highlighted fields.", 400, fields=fields.errors)
-        saved = fields.save(id=target, farm_id=farm_id, author=request.user, version=record.version+1 if record else 1,
-                            review_status=Observation.Status.PENDING, correction_note="")
+        try:
+            saved = fields.save(id=target, farm_id=farm_id, author=request.user, version=record.version+1 if record else 1,
+                                review_status=Observation.Status.PENDING, correction_note="")
+        except OSError:
+            transaction.set_rollback(True)
+            return error("photo_unavailable", "Photo could not be stored. Retry the upload.", 503)
         receipt = Receipt.objects.create(user=request.user, observation=saved, change_id=data["change_id"],
                                          version=saved.version, http_status=200 if record else 201)
         return self.ack(receipt)
 
     def ack(self, receipt):
         return Response({"change_id": receipt.change_id, "record_id": receipt.observation_id, "version": receipt.version}, status=receipt.http_status)
-

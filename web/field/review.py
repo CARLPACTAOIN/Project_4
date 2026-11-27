@@ -41,4 +41,3 @@ def photo(request, record_id):
     if not record.photo:
         raise Http404
     return FileResponse(record.photo.open("rb"))
-

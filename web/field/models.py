@@ -44,4 +44,3 @@ class Receipt(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["user", "change_id"], name="unique_user_change")]
-

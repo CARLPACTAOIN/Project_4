@@ -26,4 +26,3 @@ class Command(BaseCommand):
                 account.groups.add(group)
                 Farm.objects.get_or_create(id="a14d94e3-8c32-4440-96d0-344e29aef434", defaults={"name": "Riverbend Farm", "enumerator": account})
         self.stdout.write("Riverbend Farm demo is ready.")
-

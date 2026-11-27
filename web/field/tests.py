@@ -77,4 +77,3 @@ class ObservationWorkflow(TestCase):
         self.assertEqual(self.api.get(f"/api/v1/farms/{other.id}/field-observations/").status_code,403)
         self.assertEqual(self.api.post("/api/v1/auth/logout/").status_code,204)
         self.assertEqual(self.api.get(self.endpoint).status_code,401)
-

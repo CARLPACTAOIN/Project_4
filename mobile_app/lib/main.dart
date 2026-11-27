@@ -147,6 +147,12 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     final s = store;
     if (s == null || busy || editing) return;
     retry?.cancel();
+    final networks = await Connectivity().checkConnectivity();
+    if (!mounted || store != s || busy || editing) return;
+    if (networks.contains(ConnectivityResult.none)) {
+      setState(() => status = 'Offline. Work saved on this device.');
+      return;
+    }
     setState(() {
       busy = true;
       status = 'Syncing…';
@@ -179,11 +185,19 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     editing = true;
     try {
       final data = local != null ? jsonDecode(local['data']) as Json : remote;
+      final reapply = local?['state'] == 'conflict' && remote != null;
+      final base = reapply || local == null ? remote : data?['_base'];
+      final draft = reapply ? <String, dynamic>{...remote} : data;
+      if (reapply && data != null) {
+        for (final field in ['condition', 'observed_on', 'issues', 'notes']) {
+          if (data[field] != data['_base']?[field]) draft![field] = data[field];
+        }
+      }
       final result = await Navigator.push<Json>(
         context,
         MaterialPageRoute(
           builder: (_) => ObservationForm(
-            data: data,
+            data: draft,
             photo: local?['photo'],
             hasPhoto: remote?['has_photo'] == true,
             error: local?['message'],
@@ -194,7 +208,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         final photo = result.remove('photo') as Uint8List?;
         await store!.save(farmId, {
           'id': data?['id'] ?? const Uuid().v4(),
-          if (remote != null) 'base_version': remote['version'],
+          if (base != null) ...{'base_version': base['version'], '_base': base},
           ...result,
         }, photo);
         await refresh();
@@ -220,7 +234,12 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         : jsonDecode(matches.first['data']) as Json;
     final conflict = row['state'] == 'conflict';
     final editable =
-        ['pending', 'invalid', 'conflict'].contains(row['state']) &&
+        [
+          'pending',
+          'invalid',
+          'conflict',
+          'upload_failed',
+        ].contains(row['state']) &&
         (!conflict || remote?['review_status'] == 'needs_correction');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
