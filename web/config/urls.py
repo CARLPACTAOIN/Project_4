@@ -10,6 +10,9 @@ urlpatterns = [
     path("api/v1/auth/logout/", auth.Logout.as_view()),
     path("api/v1/sync/scope/", api.Scope.as_view()),
     path("api/v1/farms/", api.Farms.as_view()),
+    path("api/v1/farms/<uuid:farm_id>/", api.Farms.as_view()),
+    path("api/v1/farms/<uuid:farm_id>/crops/", api.Crops.as_view()),
+    path("api/v1/farms/<uuid:farm_id>/crops/<uuid:record_id>/", api.Crops.as_view()),
     path("api/v1/farms/<uuid:farm_id>/field-observations/", api.Observations.as_view()),
     path("api/v1/farms/<uuid:farm_id>/field-observations/<uuid:record_id>/", api.Observations.as_view()),
 ]

@@ -29,9 +29,10 @@ class FieldStore {
   final int account;
   final String token;
   final Database db;
+  final String role;
   final http.Client client = http.Client();
   bool closed = false;
-  FieldStore(this.origin, this.account, this.token, this.db);
+  FieldStore(this.origin, this.account, this.token, this.db, this.role);
 
   static Future<FieldStore?> restore() async {
     final raw = await vault.read(key: 'session');
@@ -44,10 +45,16 @@ class FieldStore {
     final key = base64Url.encode(utf8.encode(origin));
     final db = await openDatabase(
       '${await getDatabasesPath()}/field-$key-$account.db',
-      version: 1,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute(
-          'CREATE TABLE farms(id TEXT PRIMARY KEY,name TEXT NOT NULL)',
+          'CREATE TABLE changes(id TEXT PRIMARY KEY, farm TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, state TEXT NOT NULL, message TEXT NOT NULL)',
+        );
+        await db.execute(
+          'CREATE TABLE crops(id TEXT PRIMARY KEY, farm TEXT NOT NULL, data TEXT NOT NULL)',
+        );
+        await db.execute(
+          'CREATE TABLE farms(id TEXT PRIMARY KEY,name TEXT NOT NULL,data TEXT)',
         );
         await db.execute(
           'CREATE TABLE records(id TEXT PRIMARY KEY,farm TEXT NOT NULL,data TEXT NOT NULL)',
@@ -56,8 +63,27 @@ class FieldStore {
           'CREATE TABLE pending(id TEXT PRIMARY KEY,farm TEXT NOT NULL,change_id TEXT NOT NULL,data TEXT NOT NULL,photo BLOB,state TEXT NOT NULL,message TEXT NOT NULL)',
         );
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            'CREATE TABLE changes(id TEXT PRIMARY KEY, farm TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, state TEXT NOT NULL, message TEXT NOT NULL)',
+          );
+          await db.execute(
+            'CREATE TABLE crops(id TEXT PRIMARY KEY, farm TEXT NOT NULL, data TEXT NOT NULL)',
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute('ALTER TABLE farms ADD COLUMN data TEXT');
+        }
+      },
     );
-    return FieldStore(origin, account, session['token'], db);
+    return FieldStore(
+      origin,
+      account,
+      session['token'],
+      db,
+      session['role'] ?? 'Field Enumerator',
+    );
   }
 
   static Future<FieldStore> login(
@@ -132,6 +158,13 @@ class FieldStore {
   Future<void> revoke(Transaction txn, Object? farmId) async {
     await txn.delete('farms', where: 'id=?', whereArgs: [farmId]);
     await txn.delete('records', where: 'farm=?', whereArgs: [farmId]);
+    await txn.delete('crops', where: 'farm=?', whereArgs: [farmId]);
+    await txn.update(
+      'changes',
+      {'state': 'blocked', 'message': 'Farm access removed.'},
+      where: 'farm=?',
+      whereArgs: [farmId],
+    );
     await txn.update(
       'pending',
       {'state': 'blocked', 'message': 'Farm access removed.'},
@@ -142,20 +175,136 @@ class FieldStore {
 
   Future<void> sync() async {
     final scope = (await get('sync/scope/'))['farm_ids'] as List;
+    for (final row in await db.query(
+      'changes',
+      where: "kind='farm' AND state IN ('pending','retry')",
+    )) {
+      await db.update(
+        'changes',
+        {'state': 'retry'},
+        where: 'id=?',
+        whereArgs: [row['id']],
+      );
+      final data = jsonDecode(row['data'] as String) as Json;
+      final edit = data.remove('_edit') == true;
+      if (edit && !scope.contains(row['farm'])) {
+        await db.transaction((txn) => revoke(txn, row['farm']));
+        continue;
+      }
+      final uri = Uri.parse(
+        '$origin/api/v1/farms/${edit ? "${row['id']}/" : ''}',
+      );
+      final request = http.Request(edit ? 'PATCH' : 'POST', uri)
+        ..headers.addAll({...headers, 'Content-Type': 'application/json'})
+        ..body = jsonEncode(data);
+      final response = await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 20));
+      try {
+        decode(response);
+        scope.add(row['id']);
+        await db.delete('changes', where: 'id=?', whereArgs: [row['id']]);
+      } on ApiFailure catch (e) {
+        if (e.status == 401 || e.status >= 500) rethrow;
+        if (e.body['code'] == 'farm_access_lost') {
+          await db.transaction((txn) => revoke(txn, row['farm']));
+          continue;
+        }
+        await db.update(
+          'changes',
+          {'state': 'invalid', 'message': e.toString()},
+          where: 'id=?',
+          whereArgs: [row['id']],
+        );
+      }
+    }
     if (closed) return;
     await db.transaction((txn) async {
       for (final row in await txn.query('farms')) {
-        if (!scope.contains(row['id'])) {
+        final localFarm = await txn.query(
+          'changes',
+          where: "id=? AND kind='farm'",
+          whereArgs: [row['id']],
+        );
+        if (!scope.contains(row['id']) && localFarm.isEmpty) {
           await revoke(txn, row['id']);
         }
       }
     });
     final farms = await pages('farms/');
     for (final farm in farms) {
+      final local = await db.query(
+        'changes',
+        where: "id=? AND kind='farm'",
+        whereArgs: [farm['id']],
+      );
+      if (local.isNotEmpty) continue;
       await db.insert('farms', {
         'id': farm['id'],
         'name': farm['name'],
+        'data': jsonEncode(farm),
       }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    for (final row in await db.query(
+      'changes',
+      where: "kind='crop' AND state IN ('pending','retry')",
+    )) {
+      if (!scope.contains(row['farm'])) {
+        final localFarm = await db.query(
+          'changes',
+          where: "id=? AND kind='farm'",
+          whereArgs: [row['farm']],
+        );
+        if (localFarm.isNotEmpty) continue;
+        await db.update(
+          'changes',
+          {'state': 'blocked', 'message': 'Farm access removed.'},
+          where: 'id=?',
+          whereArgs: [row['id']],
+        );
+        continue;
+      }
+      await db.update(
+        'changes',
+        {'state': 'retry'},
+        where: 'id=?',
+        whereArgs: [row['id']],
+      );
+      final data = jsonDecode(row['data'] as String) as Json;
+      final edit = data.remove('_edit') == true;
+      final uri = Uri.parse(
+        '$origin/api/v1/farms/${row['farm']}/crops/${edit ? "${row['id']}/" : ''}',
+      );
+      final request = http.Request(edit ? 'PATCH' : 'POST', uri)
+        ..headers.addAll({...headers, 'Content-Type': 'application/json'})
+        ..body = jsonEncode(data);
+      try {
+        decode(
+          await client
+              .send(request)
+              .then(http.Response.fromStream)
+              .timeout(const Duration(seconds: 20)),
+        );
+        await db.delete('changes', where: 'id=?', whereArgs: [row['id']]);
+      } on ApiFailure catch (e) {
+        if (e.status == 401 || e.status >= 500) rethrow;
+        if (e.body['code'] == 'farm_access_lost') {
+          await db.transaction((txn) => revoke(txn, row['farm']));
+          continue;
+        }
+        await db.update(
+          'changes',
+          {
+            'state': e.body['code'] == 'version_conflict'
+                ? 'conflict'
+                : 'invalid',
+            'message': e.toString(),
+          },
+          where: 'id=?',
+          whereArgs: [row['id']],
+        );
+      }
     }
     for (final row in await db.query(
       'pending',
@@ -173,6 +322,16 @@ class FieldStore {
       if (changed == 0) continue;
       final data = jsonDecode(row['data'] as String) as Json;
       data.remove('_base');
+      final cropId = data['crop_record'];
+      if (cropId != null &&
+          cropId != '' &&
+          (await db.query(
+            'changes',
+            where: 'id=?',
+            whereArgs: [cropId],
+          )).isNotEmpty) {
+        continue;
+      }
       final edit = data.containsKey('base_version');
       final path =
           "farms/${row['farm']}/field-observations/${edit ? "${row['id']}/" : ''}";
@@ -260,6 +419,18 @@ class FieldStore {
     }
     for (final farm in await db.query('farms')) {
       if (closed) return;
+      if (!scope.contains(farm['id'])) continue;
+      final crops = await pages("farms/${farm['id']}/crops/");
+      await db.transaction((txn) async {
+        await txn.delete('crops', where: 'farm=?', whereArgs: [farm['id']]);
+        for (final crop in crops) {
+          await txn.insert('crops', {
+            'id': crop['id'],
+            'farm': farm['id'],
+            'data': jsonEncode(crop),
+          });
+        }
+      });
       final records = await pages("farms/${farm['id']}/field-observations/");
       await db.transaction((txn) async {
         await txn.delete('records', where: 'farm=?', whereArgs: [farm['id']]);

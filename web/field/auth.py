@@ -16,7 +16,8 @@ from .models import Session
 def role(user):
     if user.is_superuser:
         return "Administrator"
-    return user.groups.filter(name__in=["Field Enumerator", "Farm Operator"]).values_list("name", flat=True).first()
+    roles = list(user.groups.filter(name__in=["Field Enumerator", "Farm Operator"]).values_list("name", flat=True))
+    return roles[0] if len(roles) == 1 else None
 
 
 class Bearer(BaseAuthentication):

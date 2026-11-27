@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'field_store.dart';
@@ -48,7 +50,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
   bool loading = true, busy = false, editing = false, queue = false;
   String status = '';
   Json? farm;
-  List<Json> farms = [], records = [], pending = [];
+  List<Json> farms = [], records = [], pending = [], crops = [], changes = [];
   @override
   void initState() {
     super.initState();
@@ -94,12 +96,19 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     final f = await s.db.query('farms', orderBy: 'name');
     final r = await s.db.query('records', orderBy: 'rowid DESC');
     final p = await s.db.query('pending', orderBy: 'rowid DESC');
+    final c = await s.db.query('crops');
+    final q = await s.db.query('changes');
     if (!mounted || s != store) return;
     setState(() {
       farms = f;
       records = r;
       pending = p;
-      if (farm != null && !f.any((x) => x['id'] == farm!['id'])) farm = null;
+      crops = c;
+      changes = q;
+      if (farm != null) {
+        final matching = f.where((x) => x['id'] == farm!['id']);
+        farm = matching.isEmpty ? null : matching.first;
+      }
     });
   }
 
@@ -201,6 +210,14 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
             photo: local?['photo'],
             hasPhoto: remote?['has_photo'] == true,
             error: local?['message'],
+            crops: [
+              ...crops
+                  .where((c) => c['farm'] == farmId)
+                  .map((c) => jsonDecode(c['data']) as Json),
+              ...changes
+                  .where((c) => c['farm'] == farmId && c['kind'] == 'crop')
+                  .map((c) => jsonDecode(c['data']) as Json),
+            ],
           ),
         ),
       );
@@ -216,6 +233,98 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     } finally {
       editing = false;
     }
+    await sync();
+  }
+
+  Future<void> addFarm({Json? current}) async {
+    if (current != null) {
+      final rows = await store!.db.query(
+        'changes',
+        where: 'id=? AND state=?',
+        whereArgs: [current['id'], 'retry'],
+      );
+      if (rows.isNotEmpty) {
+        if (mounted) {
+          setState(() => status = 'Sync the farm before editing it.');
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
+    editing = true;
+    final result = await Navigator.push<Json>(
+      context,
+      MaterialPageRoute(builder: (_) => FarmForm(data: current)),
+    );
+    if (result == null) {
+      editing = false;
+      return;
+    }
+    final id = current?['id'] ?? const Uuid().v4();
+    final existing = await store!.db.query(
+      'changes',
+      where: 'id=?',
+      whereArgs: [id],
+    );
+    final edit = existing.isNotEmpty
+        ? jsonDecode(existing.first['data'] as String)['_edit'] == true
+        : current != null;
+    final data = {'id': id, ...result, '_edit': edit};
+    await store!.db.transaction((txn) async {
+      await txn.insert('farms', {
+        'id': id,
+        'name': data['name'],
+        'data': jsonEncode(data),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.insert('changes', {
+        'id': id,
+        'farm': id,
+        'kind': 'farm',
+        'data': jsonEncode(data),
+        'state': 'pending',
+        'message': '',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    await refresh();
+    editing = false;
+    await sync();
+  }
+
+  Future<void> editCrop({Json? data}) async {
+    editing = true;
+    final result = await Navigator.push<Json>(
+      context,
+      MaterialPageRoute(builder: (_) => CropForm(data: data)),
+    );
+    if (result == null) {
+      editing = false;
+      return;
+    }
+    final id = data?['id'] ?? const Uuid().v4();
+    final existing = await store!.db.query(
+      'changes',
+      where: 'id=?',
+      whereArgs: [id],
+    );
+    final edit = existing.isNotEmpty
+        ? (jsonDecode(existing.first['data'] as String)['_edit'] == true)
+        : data != null;
+    await store!.db.insert('changes', {
+      'id': id,
+      'farm': farm!['id'],
+      'kind': 'crop',
+      'data': jsonEncode({
+        'id': id,
+        ...result,
+        '_edit': edit,
+        'change_id': const Uuid().v4(),
+        if (edit) 'base_version': data?['version'] ?? data?['base_version'],
+      }),
+      'state': 'pending',
+      'message': '',
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await refresh();
+    editing = false;
     await sync();
   }
 
@@ -360,7 +469,13 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
           Text(status),
           const SizedBox(height: 16),
           if (queue) ...[
-            if (items.isEmpty) const Text('No pending changes.'),
+            if (items.isEmpty && changes.isEmpty)
+              const Text('No pending changes.'),
+            for (final change in changes)
+              ListTile(
+                title: Text(change['kind'] == 'farm' ? 'Farm' : 'Crop record'),
+                subtitle: Text('${change['state']} ${change['message']}'),
+              ),
             ...items.map(pendingRow),
           ] else if (farm == null) ...[
             if (farms.isEmpty) const Text('No assigned farms available.'),
@@ -372,7 +487,56 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
                 onTap: () => setState(() => farm = f),
               ),
           ] else ...[
-            const Text('Field observations'),
+            if (store!.role == 'Field Enumerator')
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => addFarm(
+                          current: farm!['data'] == null
+                              ? {'id': farm!['id'], 'name': farm!['name']}
+                              : jsonDecode(farm!['data']),
+                        ),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Edit farm'),
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Crop records',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                if (store!.role == 'Field Enumerator')
+                  TextButton.icon(
+                    onPressed: busy ? null : () => editCrop(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add crop'),
+                  ),
+              ],
+            ),
+            for (final row in crops.where(
+              (r) =>
+                  r['farm'] == farm!['id'] &&
+                  !changes.any((c) => c['id'] == r['id']),
+            ))
+              cropRow(jsonDecode(row['data'])),
+            for (final row in changes.where(
+              (r) => r['farm'] == farm!['id'] && r['kind'] == 'crop',
+            ))
+              cropRow(
+                jsonDecode(row['data']),
+                state: row['state'],
+                message: row['message'],
+              ),
+            const SizedBox(height: 24),
+            Text(
+              'Field observations',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
             if (items.isEmpty && saved.isEmpty)
               const Text('No observations recorded yet.'),
             ...items.map(pendingRow),
@@ -380,11 +544,15 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
           ],
         ],
       ),
-      floatingActionButton: !queue && farm != null
+      floatingActionButton: !queue && store!.role == 'Field Enumerator'
           ? FloatingActionButton.extended(
-              onPressed: busy ? null : () => compose(farm!['id']),
+              onPressed: busy
+                  ? null
+                  : farm == null
+                  ? () => addFarm()
+                  : () => compose(farm!['id']),
               icon: const Icon(Icons.add),
-              label: const Text('Observation'),
+              label: Text(farm == null ? 'Register farm' : 'Observation'),
             )
           : null,
       bottomNavigationBar: NavigationBar(
@@ -400,14 +568,40 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
           ),
           NavigationDestination(
             icon: Badge(
-              label: Text('${pending.length}'),
-              isLabelVisible: pending.isNotEmpty,
+              label: Text('${pending.length + changes.length}'),
+              isLabelVisible: pending.isNotEmpty || changes.isNotEmpty,
               child: const Icon(Icons.sync),
             ),
             label: 'Sync queue',
           ),
         ],
       ),
+    );
+  }
+
+  Widget cropRow(Json data, {String? state, String? message}) {
+    final matches = crops.where((row) => row['id'] == data['id']);
+    final latest = matches.isEmpty
+        ? null
+        : jsonDecode(matches.first['data']) as Json;
+    return ListTile(
+      title: Text('${data['crop_type']} · ${data['variety']}'),
+      subtitle: Text(
+        'Planted ${data['planting_date']} · Expected ${data['expected_harvest_date']}${state == null ? '' : ' · $state'}${message == null || message.isEmpty ? '' : '\n$message'}${state == 'conflict' && latest != null ? '\nServer: ${latest['crop_type']} · ${latest['variety']}, ${latest['planting_date']} to ${latest['expected_harvest_date']}. Tap to review and reapply your changes.' : ''}',
+      ),
+      trailing: store!.role == 'Field Enumerator'
+          ? const Icon(Icons.edit_outlined)
+          : null,
+      onTap:
+          busy ||
+              store!.role != 'Field Enumerator' ||
+              (state == 'blocked' || state == 'retry')
+          ? null
+          : () => editCrop(
+              data: state == 'conflict' && latest != null
+                  ? {...data, 'version': latest['version']}
+                  : data,
+            ),
     );
   }
 
@@ -441,12 +635,14 @@ class ObservationForm extends StatefulWidget {
   final Uint8List? photo;
   final bool hasPhoto;
   final String? error;
+  final List<Json> crops;
   const ObservationForm({
     super.key,
     this.data,
     this.photo,
     this.hasPhoto = false,
     this.error,
+    this.crops = const [],
   });
   @override
   State<ObservationForm> createState() => _ObservationFormState();
@@ -463,6 +659,7 @@ class _ObservationFormState extends State<ObservationForm> {
       DateTime.now().toIso8601String().substring(0, 10);
   late Uint8List? photo = widget.photo;
   String message = '';
+  late String? cropId = widget.data?['crop_record'];
   @override
   void dispose() {
     for (final c in fields.values) {
@@ -495,6 +692,25 @@ class _ObservationFormState extends State<ObservationForm> {
               }
             },
           ),
+          DropdownButtonFormField<String>(
+            initialValue: widget.crops.any((c) => c['id'] == cropId)
+                ? cropId
+                : null,
+            decoration: const InputDecoration(
+              labelText: 'Crop record (optional)',
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('No crop record')),
+              ...{for (final c in widget.crops) c['id']: c}.values.map(
+                (c) => DropdownMenuItem<String>(
+                  value: c['id'],
+                  child: Text('${c['crop_type']} · ${c['variety']}'),
+                ),
+              ),
+            ],
+            onChanged: (value) => setState(() => cropId = value),
+          ),
+          const SizedBox(height: 16),
           for (final entry in fields.entries)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
@@ -550,12 +766,243 @@ class _ObservationFormState extends State<ObservationForm> {
               if (key.currentState!.validate()) {
                 Navigator.pop(context, {
                   'observed_on': date,
+                  'crop_record': cropId ?? '',
                   for (final e in fields.entries) e.key: e.value.text.trim(),
                   'photo': photo,
                 });
               }
             },
             child: const Text('Save observation'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class FarmForm extends StatefulWidget {
+  final Json? data;
+  const FarmForm({super.key, this.data});
+  @override
+  State<FarmForm> createState() => _FarmFormState();
+}
+
+class _FarmFormState extends State<FarmForm> {
+  final formKey = GlobalKey<FormState>();
+  late final name = TextEditingController(text: widget.data?['name']);
+  late final area = TextEditingController(
+    text: widget.data?['area']?.toString(),
+  );
+  Position? position;
+  String message = '';
+  bool locating = false;
+  @override
+  void dispose() {
+    name.dispose();
+    area.dispose();
+    super.dispose();
+  }
+
+  Future<void> locate() async {
+    setState(() {
+      locating = true;
+      message = '';
+    });
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('Turn on device location.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception(
+          'Location permission denied. Allow location access in device settings.',
+        );
+      }
+      final result = await Geolocator.getCurrentPosition();
+      if (mounted) setState(() => position = result);
+    } catch (e) {
+      if (mounted) setState(() => message = 'Could not capture location. $e');
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.data == null ? 'Register farm' : 'Edit farm'),
+    ),
+    body: Form(
+      key: formKey,
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          TextFormField(
+            controller: name,
+            decoration: const InputDecoration(labelText: 'Farm name'),
+            maxLength: 120,
+            validator: (v) =>
+                v == null || v.trim().isEmpty ? 'Enter a farm name.' : null,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: area,
+            decoration: const InputDecoration(labelText: 'Area in hectares'),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
+                ? 'Enter a positive area.'
+                : null,
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: locating ? null : locate,
+            icon: const Icon(Icons.my_location),
+            label: Text(
+              locating ? 'Capturing location...' : 'Capture location',
+            ),
+          ),
+          if (position == null && widget.data?['latitude'] != null)
+            Text(
+              'Saved location: ${widget.data!['latitude']}, ${widget.data!['longitude']}',
+            ),
+          if (position != null)
+            Text(
+              'Location captured: ${position!.latitude.toStringAsFixed(6)}, ${position!.longitude.toStringAsFixed(6)}',
+            ),
+          if (message.isNotEmpty) Text(message),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: locating
+                ? null
+                : () {
+                    if (!formKey.currentState!.validate()) return;
+                    if (position == null && widget.data?['latitude'] == null) {
+                      setState(() => message = 'Capture the farm location.');
+                      return;
+                    }
+                    Navigator.pop(context, {
+                      'name': name.text.trim(),
+                      'area': area.text,
+                      'latitude':
+                          position?.latitude.toStringAsFixed(6) ??
+                          widget.data!['latitude'].toString(),
+                      'longitude':
+                          position?.longitude.toStringAsFixed(6) ??
+                          widget.data!['longitude'].toString(),
+                    });
+                  },
+            child: const Text('Save farm'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class CropForm extends StatefulWidget {
+  final Json? data;
+  const CropForm({super.key, this.data});
+  @override
+  State<CropForm> createState() => _CropFormState();
+}
+
+class _CropFormState extends State<CropForm> {
+  final formKey = GlobalKey<FormState>();
+  late final type = TextEditingController(text: widget.data?['crop_type']);
+  late final variety = TextEditingController(text: widget.data?['variety']);
+  late String planting =
+      widget.data?['planting_date'] ??
+      DateTime.now().toIso8601String().substring(0, 10);
+  late String harvest = widget.data?['expected_harvest_date'] ?? planting;
+  String message = '';
+  @override
+  void dispose() {
+    type.dispose();
+    variety.dispose();
+    super.dispose();
+  }
+
+  Future<void> pickDate(bool isPlanting) async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: DateTime.parse(isPlanting ? planting : harvest),
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2200),
+    );
+    if (date != null) {
+      setState(() {
+        if (isPlanting) {
+          planting = date.toIso8601String().substring(0, 10);
+        } else {
+          harvest = date.toIso8601String().substring(0, 10);
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.data == null ? 'Add crop record' : 'Edit crop record'),
+    ),
+    body: Form(
+      key: formKey,
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          TextFormField(
+            controller: type,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'Crop type'),
+            validator: (v) =>
+                v == null || v.trim().isEmpty ? 'Enter a crop type.' : null,
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: variety,
+            maxLength: 120,
+            decoration: const InputDecoration(labelText: 'Variety'),
+            validator: (v) =>
+                v == null || v.trim().isEmpty ? 'Enter a variety.' : null,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Planting date'),
+            subtitle: Text(planting),
+            trailing: const Icon(Icons.calendar_today),
+            onTap: () => pickDate(true),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Expected harvest date'),
+            subtitle: Text(harvest),
+            trailing: const Icon(Icons.calendar_today),
+            onTap: () => pickDate(false),
+          ),
+          if (message.isNotEmpty) Text(message),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: () {
+              if (!formKey.currentState!.validate()) return;
+              if (harvest.compareTo(planting) < 0) {
+                setState(
+                  () => message =
+                      'Expected harvest must be on or after planting.',
+                );
+                return;
+              }
+              Navigator.pop(context, {
+                'crop_type': type.text.trim(),
+                'variety': variety.text.trim(),
+                'planting_date': planting,
+                'expected_harvest_date': harvest,
+              });
+            },
+            child: const Text('Save crop record'),
           ),
         ],
       ),

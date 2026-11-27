@@ -50,7 +50,9 @@ class ObservationWorkflow(TestCase):
         edit = {"base_version":1, "change_id":str(uuid.uuid4()), "condition":"Recovering"}
         self.assertEqual(self.api.patch(detail,edit).status_code,403)
         self.client.force_login(self.admin)
-        self.assertEqual(self.client.get(f"/review/photos/{record_id}/").status_code,200)
+        photo_response = self.client.get(f"/review/photos/{record_id}/")
+        self.assertEqual(photo_response.status_code, 200)
+        photo_response.close()
         decision = {"id":record_id,"version":1,"decision":"needs_correction"}
         self.assertContains(self.client.post("/",decision),"Enter a correction note")
         self.assertEqual(self.client.post("/",dict(decision,note="Check leaf condition")).status_code,302)
@@ -77,3 +79,46 @@ class ObservationWorkflow(TestCase):
         self.assertEqual(self.api.get(f"/api/v1/farms/{other.id}/field-observations/").status_code,403)
         self.assertEqual(self.api.post("/api/v1/auth/logout/").status_code,204)
         self.assertEqual(self.api.get(self.endpoint).status_code,401)
+
+
+    def test_farm_crop_permissions_and_validation(self):
+        import uuid
+        from django.contrib.auth.models import Group
+        from .models import CropRecord
+        farm_id = str(uuid.uuid4())
+        farm = {"id": farm_id, "name": "North field", "area": "1.250", "latitude": "14.000000", "longitude": "121.000000"}
+        self.assertEqual(self.api.post("/api/v1/farms/", farm).status_code, 201)
+        self.assertEqual(self.api.post("/api/v1/farms/", farm).status_code, 200)
+        self.assertEqual(self.api.get("/api/v1/farms/?search=North").data["count"], 1)
+        endpoint = f"/api/v1/farms/{farm_id}/crops/"
+        crop = {"id": str(uuid.uuid4()), "change_id": str(uuid.uuid4()), "crop_type": "Rice", "variety": "Red", "planting_date": "2026-01-10", "expected_harvest_date": "2026-01-09"}
+        self.assertEqual(self.api.post(endpoint, crop).status_code, 400)
+        crop["expected_harvest_date"] = "2026-05-10"
+        self.assertEqual(self.api.post(endpoint, crop).status_code, 201)
+        self.assertEqual(self.api.post(endpoint, crop).status_code, 200)
+        edit = dict(crop, change_id=str(uuid.uuid4()), base_version=1, variety="Gold")
+        self.assertEqual(self.api.patch(endpoint + crop["id"] + "/", edit).status_code, 200)
+        self.assertEqual(self.api.patch(endpoint + crop["id"] + "/", edit).status_code, 200)
+        stale = dict(edit, change_id=str(uuid.uuid4()), variety="Stale")
+        self.assertEqual(self.api.patch(endpoint + crop["id"] + "/", stale).status_code, 409)
+        observation = {"id": str(uuid.uuid4()), "change_id": str(uuid.uuid4()), "condition": "Healthy", "observed_on": "2026-01-10", "crop_record": crop["id"]}
+        self.assertEqual(self.api.post(self.endpoint, observation).status_code, 400)
+        self.assertEqual(self.api.post(f"/api/v1/farms/{farm_id}/field-observations/", observation).status_code, 201)
+        self.assertEqual(self.api.delete(endpoint + crop["id"] + "/").status_code, 403)
+        admin_api = APIClient()
+        admin_login = admin_api.post("/api/v1/auth/login/", {"username": "reviewer", "password": "test-password"})
+        admin_api.credentials(HTTP_AUTHORIZATION=f"Bearer {admin_login.data['token']}")
+        self.assertEqual(admin_api.delete(endpoint + crop["id"] + "/").status_code, 409)
+        self.assertEqual(admin_api.delete(f"/api/v1/farms/{farm_id}/").status_code, 409)
+        operator = get_user_model().objects.create_user("operator", password="test-password")
+        operator.groups.add(Group.objects.create(name="Farm Operator"))
+        from .models import Farm
+        Farm.objects.filter(pk=farm_id).update(operator=operator)
+        other = APIClient()
+        login = other.post("/api/v1/auth/login/", {"username": "operator", "password": "test-password"})
+        other.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['token']}")
+        self.assertEqual(other.get(endpoint).data["count"], 1)
+        self.assertEqual(other.post(endpoint, crop).status_code, 403)
+        Farm.objects.filter(pk=farm_id).update(operator=None)
+        self.assertEqual(other.get(endpoint).status_code, 403)
+        self.assertTrue(CropRecord.objects.filter(pk=crop["id"]).exists())
