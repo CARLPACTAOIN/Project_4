@@ -4,7 +4,9 @@ from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import Group
 from django.contrib.auth import get_user_model
 from django import forms
-from .models import Farm, CropRecord, Observation
+from .models import Farm, CropRecord, FieldActivity, Observation
+
+admin.site.index_template = "field/admin_index.html"
 
 
 class FarmForm(forms.ModelForm):
@@ -43,6 +45,22 @@ class CropForm(forms.ModelForm):
 @admin.register(CropRecord)
 class CropAdmin(admin.ModelAdmin):
     form = CropForm
+
+    def get_readonly_fields(self, request, obj=None):
+        return ("farm",) if obj else ()
+
+
+@admin.register(FieldActivity)
+class ActivityAdmin(admin.ModelAdmin):
+    list_display = ("activity_type", "performed_on", "farm", "author")
+    readonly_fields = ("farm", "author", "version")
+
+    def has_add_permission(self, request):
+        return False
+
+    def save_model(self, request, obj, form, change):
+        obj.version = FieldActivity.objects.select_for_update().get(pk=obj.pk).version + 1
+        super().save_model(request, obj, form, change)
 
 
 class ObservationForm(forms.ModelForm):

@@ -26,10 +26,11 @@ def available(user):
     return farms.none()
 
 
-def page(request, records):
+def page(request, records, fields=None):
     pager = PageNumberPagination()
     pager.page_size = 50
-    return pager.get_paginated_response(pager.paginate_queryset(records, request))
+    results = pager.paginate_queryset(records, request)
+    return pager.get_paginated_response(fields(results, many=True).data if fields else results)
 
 
 class Scope(MobileView):
@@ -96,7 +97,7 @@ class Farms(MobileView):
         try:
             farm.delete()
         except ProtectedError:
-            return error("protected", "Remove dependent records first.", 409)
+            return error("record_in_use", "Remove dependent records first.", 409)
         return Response(status=204)
 
 
@@ -179,7 +180,7 @@ class Crops(MobileView):
         try:
             record.delete()
         except ProtectedError:
-            return error("protected", "Remove dependent records first.", 409)
+            return error("record_in_use", "Remove dependent records first.", 409)
         return Response(status=204)
 
 

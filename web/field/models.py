@@ -1,6 +1,7 @@
 import uuid
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -75,3 +76,82 @@ class CropReceipt(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["user", "change_id"], name="unique_crop_change")]
+
+
+class FieldActivity(models.Model):
+    class Type(models.TextChoices):
+        LAND_PREPARATION = "land_preparation", "Land preparation"
+        PLANTING = "planting", "Planting"
+        FERTILIZATION = "fertilization", "Fertilization"
+        IRRIGATION = "irrigation", "Irrigation"
+        HARVEST = "harvest", "Harvest"
+
+    class Unit(models.TextChoices):
+        KILOGRAMS = "kg", "Kilograms"
+        SACKS = "sacks", "Sacks"
+
+    id = models.UUIDField(primary_key=True)
+    farm = models.ForeignKey(Farm, on_delete=models.PROTECT)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    performed_on = models.DateField()
+    activity_type = models.CharField(max_length=20, choices=Type)
+    crop_record = models.ForeignKey(CropRecord, on_delete=models.PROTECT, null=True, blank=True)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    unit = models.CharField(max_length=5, choices=Unit, null=True, blank=True)
+    version = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        verbose_name_plural = "field activities"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(activity_type__in=[
+                    "land_preparation", "planting", "fertilization", "irrigation", "harvest",
+                ]),
+                name="field_activity_type_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        activity_type="harvest", crop_record__isnull=False,
+                        quantity__isnull=False, quantity__gt=0,
+                        unit__isnull=False, unit__in=["kg", "sacks"],
+                    )
+                    | (~models.Q(activity_type="harvest") & models.Q(
+                        crop_record__isnull=True, quantity__isnull=True, unit__isnull=True,
+                    ))
+                ),
+                name="field_activity_harvest_fields_valid",
+            ),
+        ]
+
+    def clean(self):
+        errors = {}
+        if self.activity_type == self.Type.HARVEST:
+            if not self.crop_record_id:
+                errors["crop_record"] = "Select a crop record for the harvest."
+            elif self.crop_record.farm_id != self.farm_id:
+                errors["crop_record"] = "Crop record must belong to the same farm."
+            if self.quantity is None or self.quantity <= 0:
+                errors["quantity"] = "Enter a positive harvest quantity."
+            if not self.unit:
+                errors["unit"] = "Select kilograms or sacks."
+        else:
+            for field in ("crop_record_id", "quantity", "unit"):
+                if getattr(self, field) is not None:
+                    errors[field.removesuffix("_id")] = "This field is only used for harvests."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f"{self.get_activity_type_display()} · {self.performed_on}"
+
+
+class ActivityReceipt(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    change_id = models.UUIDField()
+    activity = models.ForeignKey(FieldActivity, on_delete=models.CASCADE)
+    version = models.PositiveIntegerField()
+    http_status = models.PositiveSmallIntegerField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "change_id"], name="unique_activity_change")]

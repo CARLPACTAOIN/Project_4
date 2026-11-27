@@ -51,6 +51,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
   String status = '';
   Json? farm;
   List<Json> farms = [], records = [], pending = [], crops = [], changes = [];
+  List<Json> activities = [];
   @override
   void initState() {
     super.initState();
@@ -98,6 +99,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     final p = await s.db.query('pending', orderBy: 'rowid DESC');
     final c = await s.db.query('crops');
     final q = await s.db.query('changes');
+    final a = await s.db.query('activities');
     if (!mounted || s != store) return;
     setState(() {
       farms = f;
@@ -105,6 +107,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       pending = p;
       crops = c;
       changes = q;
+      activities = a;
       if (farm != null) {
         final matching = f.where((x) => x['id'] == farm!['id']);
         farm = matching.isEmpty ? null : matching.first;
@@ -328,6 +331,102 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     await sync();
   }
 
+  Future<void> editActivity({Json? data, Json? local, Json? latest}) async {
+    if (busy || editing) return;
+    editing = true;
+    final draft = local == null ? data : jsonDecode(local['data']) as Json;
+    final result = await Navigator.push<Json>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ActivityForm(
+          data: draft,
+          crops: crops
+              .where((c) => c['farm'] == farm!['id'])
+              .map((c) => jsonDecode(c['data']) as Json)
+              .toList(),
+        ),
+      ),
+    );
+    if (result != null) {
+      final id = draft?['id'] ?? const Uuid().v4();
+      final isEdit = local != null ? (draft?['_edit'] == true) : (data != null);
+      await store!.db.insert('changes', {
+        'id': id,
+        'farm': farm!['id'],
+        'kind': 'activity',
+        'data': jsonEncode({
+          'id': id,
+          ...result,
+          '_edit': isEdit,
+          'change_id': const Uuid().v4(),
+          if (isEdit)
+            'base_version':
+                latest?['version'] ??
+                draft?['version'] ??
+                draft?['base_version'],
+        }),
+        'state': 'pending',
+        'message': '',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await refresh();
+    }
+    editing = false;
+    await sync();
+  }
+
+  Widget activityRow(Json data, {Json? local}) {
+    final matches = activities.where((r) => r['id'] == data['id']);
+    final latest = matches.isEmpty
+        ? null
+        : jsonDecode(matches.first['data']) as Json;
+    final state = local?['state'];
+    final canEdit =
+        store!.role == 'Farm Operator' &&
+        (local != null || data['author_id'] == store!.account) &&
+        !['retry', 'blocked', 'restricted'].contains(state);
+    final label = activityTypes[data['activity_type']] ?? data['activity_type'];
+    return Column(
+      children: [
+        ListTile(
+          title: Text(label),
+          subtitle: Text(
+            [
+              data['performed_on'],
+              if (data['activity_type'] == 'harvest')
+                '${data['quantity']} ${data['unit']}',
+              ?state,
+              ?local?['message'],
+              if (state == 'conflict' && latest != null)
+                'Server: ${activityTypes[latest['activity_type']]} · ${latest['performed_on']} · ${latest['quantity'] ?? ''} ${latest['unit'] ?? ''}',
+            ].where((v) => v != null && v != '').join('\n'),
+          ),
+          trailing: canEdit ? const Icon(Icons.edit_outlined) : null,
+          onTap: canEdit
+              ? () => editActivity(
+                  data: data,
+                  local: local,
+                  latest: state == 'conflict' ? latest : null,
+                )
+              : null,
+        ),
+        if (state == 'conflict')
+          TextButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    await store!.db.delete(
+                      'changes',
+                      where: 'id=?',
+                      whereArgs: [local!['id']],
+                    );
+                    await refresh();
+                  },
+            child: const Text('Accept server version'),
+          ),
+      ],
+    );
+  }
+
   Widget pendingRow(Json row) {
     if (row['state'] == 'blocked') {
       return const ListTile(
@@ -473,8 +572,28 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
               const Text('No pending changes.'),
             for (final change in changes)
               ListTile(
-                title: Text(change['kind'] == 'farm' ? 'Farm' : 'Crop record'),
+                title: Text(
+                  change['kind'] == 'farm'
+                      ? 'Farm'
+                      : change['kind'] == 'activity'
+                      ? 'Field activity'
+                      : 'Crop record',
+                ),
                 subtitle: Text('${change['state']} ${change['message']}'),
+                onTap:
+                    change['kind'] == 'activity' && change['state'] != 'blocked'
+                    ? () {
+                        final matches = farms.where(
+                          (f) => f['id'] == change['farm'],
+                        );
+                        if (matches.isNotEmpty) {
+                          setState(() {
+                            farm = matches.first;
+                            queue = false;
+                          });
+                        }
+                      }
+                    : null,
               ),
             ...items.map(pendingRow),
           ] else if (farm == null) ...[
@@ -541,6 +660,33 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
               const Text('No observations recorded yet.'),
             ...items.map(pendingRow),
             for (final row in saved) recordRow(jsonDecode(row['data'])),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Field activities',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                if (store!.role == 'Farm Operator')
+                  TextButton.icon(
+                    onPressed: busy ? null : () => editActivity(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add activity'),
+                  ),
+              ],
+            ),
+            for (final row in activities.where(
+              (r) =>
+                  r['farm'] == farm!['id'] &&
+                  !changes.any((c) => c['id'] == r['id']),
+            ))
+              activityRow(jsonDecode(row['data'])),
+            for (final row in changes.where(
+              (r) => r['farm'] == farm!['id'] && r['kind'] == 'activity',
+            ))
+              activityRow(jsonDecode(row['data']), local: row),
           ],
         ],
       ),
@@ -628,6 +774,145 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       onTap: canEdit && !busy ? () => compose(farm!['id'], remote: data) : null,
     );
   }
+}
+
+const activityTypes = {
+  'land_preparation': 'Land preparation',
+  'planting': 'Planting',
+  'fertilization': 'Fertilization',
+  'irrigation': 'Irrigation',
+  'harvest': 'Harvest',
+};
+
+class ActivityForm extends StatefulWidget {
+  final Json? data;
+  final List<Json> crops;
+  const ActivityForm({super.key, this.data, required this.crops});
+
+  @override
+  State<ActivityForm> createState() => _ActivityFormState();
+}
+
+class _ActivityFormState extends State<ActivityForm> {
+  final form = GlobalKey<FormState>();
+  late String type = widget.data?['activity_type'] ?? 'land_preparation';
+  late String date =
+      widget.data?['performed_on'] ??
+      DateTime.now().toIso8601String().substring(0, 10);
+  late String? crop = widget.data?['crop_record'];
+  late String unit = widget.data?['unit'] ?? 'kg';
+  late final quantity = TextEditingController(
+    text: widget.data?['quantity']?.toString(),
+  );
+
+  @override
+  void dispose() {
+    quantity.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Text(widget.data == null ? 'Add activity' : 'Edit activity'),
+    ),
+    body: Form(
+      key: form,
+      child: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: type,
+            decoration: const InputDecoration(labelText: 'Activity type'),
+            items: activityTypes.entries
+                .map(
+                  (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
+                )
+                .toList(),
+            onChanged: (value) => setState(() => type = value!),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Date'),
+            subtitle: Text(date),
+            trailing: const Icon(Icons.calendar_today),
+            onTap: () async {
+              final selected = await showDatePicker(
+                context: context,
+                initialDate: DateTime.parse(date),
+                firstDate: DateTime(1900),
+                lastDate: DateTime(2200),
+              );
+              if (selected != null) {
+                setState(
+                  () => date = selected.toIso8601String().substring(0, 10),
+                );
+              }
+            },
+          ),
+          if (type == 'harvest') ...[
+            DropdownButtonFormField<String>(
+              initialValue: widget.crops.any((c) => c['id'] == crop)
+                  ? crop
+                  : null,
+              decoration: const InputDecoration(labelText: 'Crop record'),
+              items: widget.crops
+                  .map(
+                    (c) => DropdownMenuItem<String>(
+                      value: c['id'],
+                      child: Text(
+                        '${c['crop_type']} · ${c['variety']} · ${c['planting_date']}',
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) => crop = value,
+              validator: (value) =>
+                  value == null ? 'Select a crop record.' : null,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: quantity,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Quantity'),
+              validator: (value) {
+                final parsed = double.tryParse(value ?? '');
+                return parsed == null || !parsed.isFinite || parsed <= 0
+                    ? 'Enter a positive quantity.'
+                    : null;
+              },
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String>(
+              initialValue: unit,
+              decoration: const InputDecoration(labelText: 'Unit'),
+              items: const [
+                DropdownMenuItem(value: 'kg', child: Text('Kilograms')),
+                DropdownMenuItem(value: 'sacks', child: Text('Sacks')),
+              ],
+              onChanged: (value) => unit = value!,
+            ),
+          ],
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: () {
+              if (!form.currentState!.validate()) return;
+              Navigator.pop(context, {
+                'activity_type': type,
+                'performed_on': date,
+                'crop_record': type == 'harvest' ? crop : null,
+                'quantity': type == 'harvest' ? quantity.text.trim() : null,
+                'unit': type == 'harvest' ? unit : null,
+              });
+            },
+            child: const Text('Save activity'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class ObservationForm extends StatefulWidget {

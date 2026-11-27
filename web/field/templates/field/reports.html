@@ -1,0 +1,43 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Administration</a> &rsaquo; Farm reports
+  </div>
+{% endblock %}
+
+{% block content %}
+  <p>Registered farms <strong>{{ farm_count }}</strong></p>
+  <section class="module">
+    <table>
+      <caption>Plantings by crop type</caption>
+      <thead><tr><th scope="col">Crop type</th><th scope="col">Plantings</th></tr></thead>
+      <tbody>
+        {% for row in plantings %}
+          <tr><th scope="row">{{ row.crop_type }}</th><td>{{ row.total }}</td></tr>
+        {% empty %}
+          <tr><td colspan="2">No crop records yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section class="module">
+    <table>
+      <caption>Harvest totals by crop type and unit</caption>
+      <thead>
+        <tr><th scope="col">Crop type</th><th scope="col">Unit</th><th scope="col">Quantity</th></tr>
+      </thead>
+      <tbody>
+        {% for row in harvests %}
+          <tr>
+            <th scope="row">{{ row.crop_record__crop_type }}</th>
+            <td>{% if row.unit == "kg" %}Kilograms{% else %}Sacks{% endif %}</td>
+            <td>{{ row.total|floatformat:"-3" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="3">No harvests yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% endblock %}
