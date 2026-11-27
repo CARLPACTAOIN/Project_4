@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Observation review · Farm monitoring</title>
+<style>
+:root{font:100%/1.55 Roboto,system-ui,sans-serif;color:#192b26;background:#f5f8f6;color-scheme:light}
+body{margin:0}main,header>div{max-width:62rem;margin:auto;padding:1rem clamp(1rem,4vw,3rem)}
+header{background:#173c31;color:#f5f8f6}header>div{display:flex;justify-content:space-between}a{color:inherit}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.15;margin:2rem 0}
+article{border-top:1px solid #a7b9af;padding:1.5rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1.5rem}h2,p{margin:0 0 .65rem}img{max-width:100%;max-height:24rem;object-fit:contain}
+textarea,button{font:inherit;border:1px solid #6a8176;border-radius:.4rem;padding:.65rem}textarea{display:block;box-sizing:border-box;width:100%;margin:.3rem 0 .8rem}button{min-height:44px;cursor:pointer;background:#e5eee8;color:#163e31}button.primary{background:#215543;color:#f7faf8}button:hover{filter:brightness(.93)}:focus-visible{outline:3px solid #a76709;outline-offset:3px}.status{font-weight:650;color:#245241}.note{white-space:pre-wrap;overflow-wrap:anywhere}
+</style><header><div><strong>Farm monitoring</strong><a href="/admin/">Administration</a></div></header>
+<main><h1>Observation review</h1>{% if message %}<p role="alert">{{ message }}</p>{% endif %}
+{% for record in records %}<article><section><p class="status">{{ record.get_review_status_display }}</p><h2>{{ record.farm.name }}</h2><p>{{ record.observed_on }} · {{ record.author.username }}</p>
+<p><strong>{{ record.condition }}</strong></p>{% if record.issues %}<p class="note">{{ record.issues }}</p>{% endif %}<p class="note">{{ record.notes }}</p>
+{% if record.photo %}<a href="{% url 'review-photo' record.id %}"><img src="{% url 'review-photo' record.id %}" alt="Field photo submitted for {{ record.farm.name }}"></a>{% endif %}</section>
+<section>{% if record.review_status == 'pending_review' %}<form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ record.id }}"><input type="hidden" name="version" value="{{ record.version }}"><label>Correction note<textarea name="note" rows="3" required></textarea></label><button class="primary" name="decision" value="approved" formnovalidate>Approve observation</button> <button name="decision" value="needs_correction">Request correction</button></form>{% else %}<p class="note">{{ record.correction_note }}</p>{% endif %}</section></article>
+{% empty %}<p>Observations appear here after an enumerator syncs a farm visit.</p>{% endfor %}</main></html>
