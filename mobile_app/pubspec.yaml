@@ -1,5 +1,5 @@
 name: project4
-description: "A new Flutter project."
+description: "Linang field app: farm, crop and harvest records, offline first."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -42,6 +42,8 @@ dependencies:
   connectivity_plus: ^7.3.2
   uuid: ^4.6.0
   geolocator: 14.0.1
+  url_launcher: ^6.3.2
+  sqflite_common_ffi_web: ^1.2.2
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +66,14 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/images/
+  fonts:
+    - family: InstrumentSans
+      fonts:
+        - asset: assets/fonts/InstrumentSans-Regular.ttf
+        - asset: assets/fonts/InstrumentSans-SemiBold.ttf
+          weight: 600
 
   # To add assets to your application, add an assets section, like this:
   # assets:

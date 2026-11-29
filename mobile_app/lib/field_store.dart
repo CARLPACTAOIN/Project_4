@@ -25,6 +25,9 @@ class ApiFailure implements Exception {
 
 class FieldStore {
   static const vault = FlutterSecureStorage();
+  static const _createMetadata =
+      'CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL)';
+  static const _lastSyncedKey = 'last_synced';
   final String origin;
   final int account;
   final String token;
@@ -45,8 +48,9 @@ class FieldStore {
     final key = base64Url.encode(utf8.encode(origin));
     final db = await openDatabase(
       '${await getDatabasesPath()}/field-$key-$account.db',
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
+        await db.execute(_createMetadata);
         await db.execute(
           'CREATE TABLE activities(id TEXT PRIMARY KEY, farm TEXT NOT NULL, data TEXT NOT NULL)',
         );
@@ -67,6 +71,7 @@ class FieldStore {
         );
       },
       onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 5) await db.execute(_createMetadata);
         if (oldVersion < 4) {
           await db.execute(
             'CREATE TABLE activities(id TEXT PRIMARY KEY, farm TEXT NOT NULL, data TEXT NOT NULL)',
@@ -119,6 +124,23 @@ class FieldStore {
     return store;
   }
 
+  Future<DateTime?> readLastSynced() async {
+    final rows = await db.query(
+      'metadata',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: [_lastSyncedKey],
+    );
+    return rows.isEmpty ? null : DateTime.tryParse(rows.single['value'] as String);
+  }
+
+  Future<void> saveLastSynced(DateTime time) async {
+    await db.insert('metadata', {
+      'key': _lastSyncedKey,
+      'value': time.toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   static Json decode(http.Response response) {
     final decoded = jsonDecode(utf8.decode(response.bodyBytes));
     if (response.statusCode >= 400) {
@@ -136,6 +158,21 @@ class FieldStore {
         .get(Uri.parse('$origin/api/v1/$path'), headers: headers)
         .timeout(const Duration(seconds: 20)),
   );
+
+  /// The stored photo of one observation. Needs a connection; the caller
+  /// keeps its own copy for the rest of the session.
+  Future<Uint8List> photo(Object? farm, Object? record) async {
+    final response = await client
+        .get(
+          Uri.parse(
+            '$origin/api/v1/farms/$farm/field-observations/$record/photo/',
+          ),
+          headers: headers,
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode >= 400) decode(response);
+    return response.bodyBytes;
+  }
 
   Future<List<Json>> pages(String path) async {
     final results = <Json>[];
@@ -557,6 +594,7 @@ class FieldStore {
           .timeout(const Duration(seconds: 3));
     } catch (_) {}
     client.close();
+    await db.delete('metadata', where: 'key=?', whereArgs: [_lastSyncedKey]);
     await vault.delete(key: 'session');
     await db.close();
   }

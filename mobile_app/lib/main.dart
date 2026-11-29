@@ -3,13 +3,22 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
+import 'brand.dart';
+import 'detail.dart';
+import 'field_logic.dart';
 import 'field_store.dart';
+import 'forms.dart';
+import 'sign_in.dart';
+import 'ui.dart';
+
+export 'forms.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,22 +31,29 @@ const server = String.fromEnvironment(
 );
 
 class FieldApp extends StatelessWidget {
-  const FieldApp({super.key});
+  const FieldApp({super.key, this.store, this.syncWith, this.photoWith});
+
+  /// An already-open notebook, used by the browser preview.
+  final FieldStore? store;
+  final Future<void> Function(FieldStore store)? syncWith;
+  final Future<Uint8List> Function(Object? farm, Object? record)? photoWith;
+
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Farm notebook',
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff285846)),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-      ),
-    ),
-    home: const Notebook(),
+    title: 'Linang',
+    theme: linangTheme(),
+    debugShowCheckedModeBanner: false,
+    home: Notebook(store: store, syncWith: syncWith, photoWith: photoWith),
   );
 }
 
+enum SyncPhase { idle, syncing, synced, offline, unreachable, failed, expired }
+
 class Notebook extends StatefulWidget {
-  const Notebook({super.key});
+  const Notebook({super.key, this.store, this.syncWith, this.photoWith});
+  final FieldStore? store;
+  final Future<void> Function(FieldStore store)? syncWith;
+  final Future<Uint8List> Function(Object? farm, Object? record)? photoWith;
   @override
   State<Notebook> createState() => _Notebook();
 }
@@ -49,9 +65,18 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
   Timer? retry;
   bool loading = true, busy = false, editing = false, queue = false;
   String status = '';
+  SyncPhase phase = SyncPhase.idle;
+  DateTime? lastSynced;
   Json? farm;
+  int farmTab = 1;
   List<Json> farms = [], records = [], pending = [], crops = [], changes = [];
   List<Json> activities = [];
+  Coordinates? devicePosition;
+  bool locatingFarms = false, requestedFarmLocation = false;
+
+  /// Photos fetched this session, keyed by record and version, so reopening a
+  /// record doesn't download it again.
+  final photos = <String, Uint8List>{};
   @override
   void initState() {
     super.initState();
@@ -61,7 +86,8 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
 
   Future<void> initialize() async {
     try {
-      store = await FieldStore.restore();
+      store = widget.store ?? await FieldStore.restore();
+      lastSynced = await store?.readLastSynced();
       await refresh();
     } catch (e) {
       status = 'Could not open the notebook. $e';
@@ -78,7 +104,10 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) sync();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(refreshFarmLocation());
+      sync();
+    }
   }
 
   @override
@@ -89,6 +118,13 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     username.dispose();
     password.dispose();
     super.dispose();
+  }
+
+  void notify(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> refresh() async {
@@ -113,9 +149,71 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         farm = matching.isEmpty ? null : matching.first;
       }
     });
+    unawaited(refreshFarmLocation());
+  }
+
+  Future<void> refreshFarmLocation() async {
+    final s = store;
+    if (s == null || farms.isEmpty || locatingFarms || widget.store != null) {
+      return;
+    }
+    locatingFarms = true;
+    void updatePosition(Position? position) {
+      final coordinates = position == null
+          ? null
+          : (latitude: position.latitude, longitude: position.longitude);
+      if (mounted && store == s && devicePosition != coordinates) {
+        setState(() => devicePosition = coordinates);
+      }
+    }
+
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        updatePosition(null);
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied &&
+          !requestedFarmLocation &&
+          mounted &&
+          store == s &&
+          !editing) {
+        requestedFarmLocation = true;
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        updatePosition(null);
+        return;
+      }
+      if (!kIsWeb) {
+        try {
+          final last = await Geolocator.getLastKnownPosition();
+          if (last != null) updatePosition(last);
+        } catch (_) {
+          // A cached fix is optional, and unsupported on some platforms.
+        }
+      }
+      if (!mounted || store != s) return;
+      updatePosition(
+        await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            timeLimit: Duration(seconds: 10),
+          ),
+        ),
+      );
+    } catch (_) {
+      // Keep any available fix when the optional location update fails.
+    } finally {
+      locatingFarms = false;
+    }
   }
 
   Future<void> login() async {
+    if (username.text.trim().isEmpty || password.text.isEmpty) {
+      setState(() => status = 'Enter your username and password.');
+      return;
+    }
     setState(() {
       busy = true;
       status = '';
@@ -126,10 +224,17 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         username.text.trim(),
         password.text,
       );
+      lastSynced = await store?.readLastSynced();
       password.clear();
       await refresh();
+    } on ApiFailure catch (e) {
+      status = e.status == 400 || e.status == 401
+          ? 'That username and password don\'t match a field account. Check both and try again.'
+          : e.toString();
+    } on FormatException catch (e) {
+      status = e.message;
     } catch (e) {
-      status = 'Sign-in failed. $e';
+      status = 'Can\'t reach the Linang server. Check your connection and try again.';
     }
     if (!mounted) return;
     setState(() => busy = false);
@@ -148,10 +253,17 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       farm = null;
       queue = false;
       farms = [];
+      devicePosition = null;
       records = [];
       pending = [];
+      crops = [];
+      changes = [];
+      activities = [];
       busy = false;
       status = '';
+      phase = SyncPhase.idle;
+      lastSynced = null;
+      photos.clear();
     });
   }
 
@@ -162,25 +274,35 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     final networks = await Connectivity().checkConnectivity();
     if (!mounted || store != s || busy || editing) return;
     if (networks.contains(ConnectivityResult.none)) {
-      setState(() => status = 'Offline. Work saved on this device.');
+      setState(() {
+        phase = SyncPhase.offline;
+        status = 'Offline. Work saved on this device.';
+      });
       return;
     }
     setState(() {
       busy = true;
+      phase = SyncPhase.syncing;
       status = 'Syncing…';
     });
     try {
-      await s.sync();
+      await (widget.syncWith ?? (FieldStore s) => s.sync())(s);
+      final syncedAt = DateTime.now();
+      await s.saveLastSynced(syncedAt);
       status = 'Up to date';
+      phase = SyncPhase.synced;
+      lastSynced = syncedAt;
     } on ApiFailure catch (e) {
       status = e.status == 401
           ? 'Session expired. Sign out and sign in again with the same account.'
           : e.toString();
+      phase = e.status == 401 ? SyncPhase.expired : SyncPhase.failed;
       if (e.status >= 500) {
         scheduleRetry();
       }
     } catch (e) {
       status = 'Offline or server unavailable. Work saved on this device.';
+      phase = SyncPhase.unreachable;
       scheduleRetry();
     } finally {
       await refresh();
@@ -232,6 +354,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
           ...result,
         }, photo);
         await refresh();
+        notify('Observation saved on this phone.');
       }
     } finally {
       editing = false;
@@ -247,9 +370,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         whereArgs: [current['id'], 'retry'],
       );
       if (rows.isNotEmpty) {
-        if (mounted) {
-          setState(() => status = 'Sync the farm before editing it.');
-        }
+        notify('Sync the farm before editing it.');
         return;
       }
     }
@@ -277,7 +398,13 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       await txn.insert('farms', {
         'id': id,
         'name': data['name'],
-        'data': jsonEncode(data),
+        // Who is assigned comes from the server; keep showing it until the
+        // next sync refreshes the farm.
+        'data': jsonEncode({
+          'operator_name': current?['operator_name'],
+          'enumerator_name': current?['enumerator_name'],
+          ...data,
+        }),
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       await txn.insert('changes', {
         'id': id,
@@ -289,6 +416,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
     await refresh();
+    notify('Farm saved on this phone.');
     editing = false;
     await sync();
   }
@@ -327,6 +455,7 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
       'message': '',
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     await refresh();
+    notify('Crop record saved on this phone.');
     editing = false;
     await sync();
   }
@@ -369,12 +498,20 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         'message': '',
       }, conflictAlgorithm: ConflictAlgorithm.replace);
       await refresh();
+      notify('Activity saved on this phone.');
     }
     editing = false;
     await sync();
   }
 
-  Widget activityRow(Json data, {Json? local}) {
+  // ---------------------------------------------------------------- rows
+
+  Widget activityRow(
+    Json data, {
+    Json? local,
+    HarvestTotals? cropHarvest,
+    Object? farmArea,
+  }) {
     final matches = activities.where((r) => r['id'] == data['id']);
     final latest = matches.isEmpty
         ? null
@@ -385,54 +522,65 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
         (local != null || data['author_id'] == store!.account) &&
         !['retry', 'blocked', 'restricted'].contains(state);
     final label = activityTypes[data['activity_type']] ?? data['activity_type'];
-    return Column(
-      children: [
-        ListTile(
-          title: Text(label),
-          subtitle: Text(
-            [
-              data['performed_on'],
-              if (data['activity_type'] == 'harvest')
-                '${data['quantity']} ${data['unit']}',
-              ?state,
-              ?local?['message'],
-              if (state == 'conflict' && latest != null)
-                'Server: ${activityTypes[latest['activity_type']]} · ${latest['performed_on']} · ${latest['quantity'] ?? ''} ${latest['unit'] ?? ''}',
-            ].where((v) => v != null && v != '').join('\n'),
-          ),
-          trailing: canEdit ? const Icon(Icons.edit_outlined) : null,
-          onTap: canEdit
-              ? () => editActivity(
-                  data: data,
-                  local: local,
-                  latest: state == 'conflict' ? latest : null,
-                )
-              : null,
-        ),
-        if (state == 'conflict')
-          TextButton(
-            onPressed: busy
-                ? null
-                : () async {
-                    await store!.db.delete(
-                      'changes',
-                      where: 'id=?',
-                      whereArgs: [local!['id']],
-                    );
-                    await refresh();
-                  },
-            child: const Text('Accept server version'),
-          ),
+    final harvest = data['activity_type'] == 'harvest';
+    final perHectare = kilogramsPerHectare(cropHarvest, farmArea);
+    final formattedYield = perHectare == null
+        ? null
+        : MaterialLocalizations.of(context).formatDecimal(perHectare.round());
+    final (stateText, tone) = changeLabel(state);
+    return RecordRow(
+      leading: _TypeIcon(activityIcons[data['activity_type']]),
+      title: harvest
+          ? '$label, ${_quantity(data['quantity'])} ${unitLabel(data['unit'])}'
+          : '$label',
+      meta: [
+        formatDate(data['performed_on']),
+        if (formattedYield != null) 'Crop cycle yield: $formattedYield kg/ha',
+        if (cropHarvest != null && cropHarvest.sacks > 0)
+          'Crop cycle total: ${_quantity(cropHarvest.sacks)} sacks',
+        humanize(local?['message']),
       ],
+      status: state == null ? null : StatusLabel(stateText, tone: tone),
+      trailing: canEdit ? const _EditHint() : const SizedBox.shrink(),
+      onTap: canEdit
+          ? () => editActivity(
+              data: data,
+              local: local,
+              latest: state == 'conflict' ? latest : null,
+            )
+          : null,
+      body: state == 'conflict'
+          ? _ConflictPanel(
+              server: latest == null
+                  ? null
+                  : '${activityTypes[latest['activity_type']]}, ${formatDate(latest['performed_on'])}${latest['quantity'] == null ? '' : ', ${_quantity(latest['quantity'])} ${unitLabel(latest['unit'])}'}',
+              actions: [
+                OutlinedButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          await store!.db.delete(
+                            'changes',
+                            where: 'id=?',
+                            whereArgs: [local!['id']],
+                          );
+                          await refresh();
+                        },
+                  child: const Text('Accept server version'),
+                ),
+              ],
+            )
+          : null,
     );
   }
 
   Widget pendingRow(Json row) {
     if (row['state'] == 'blocked') {
-      return const ListTile(
-        leading: Icon(Icons.lock_outline),
-        title: Text('Blocked'),
-        subtitle: Text('Farm assignment removed.'),
+      return const RecordRow(
+        leading: _TypeIcon(Icons.lock_outline),
+        title: 'Observation blocked',
+        meta: ['Your assignment to this farm was removed.'],
+        status: StatusLabel('Farm access removed', tone: Tone.danger),
       );
     }
     final data = jsonDecode(row['data']) as Json;
@@ -449,279 +597,65 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
           'upload_failed',
         ].contains(row['state']) &&
         (!conflict || remote?['review_status'] == 'needs_correction');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          title: Text(data['condition']),
-          subtitle: Text(
-            [
-              row['state'],
-              row['message'],
-              if (conflict && remote != null)
-                'Latest server version ${remote['version']}: ${remote['condition']} · ${remote['review_status']}\n${remote['notes'] ?? ''} ${remote['issues'] ?? ''}\n${remote['correction_note'] ?? ''}',
-            ].where((x) => x != '').join('\n'),
-          ),
-          onTap: busy || !editable
-              ? null
-              : () => compose(row['farm'], local: row, remote: remote),
-        ),
-        if (conflict)
-          TextButton(
-            onPressed: busy
-                ? null
-                : () async {
-                    await store!.db.delete(
-                      'pending',
-                      where: 'id=?',
-                      whereArgs: [row['id']],
-                    );
-                    await refresh();
-                  },
-            child: const Text('Accept server version'),
-          ),
-        if (conflict && editable)
-          TextButton(
-            onPressed: busy
-                ? null
-                : () => compose(row['farm'], local: row, remote: remote),
-            child: const Text('Reapply my edits'),
-          ),
-        const Divider(),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (loading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    if (store == null) {
-      return Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 16,
-                  children: [
-                    Text(
-                      'Farm notebook',
-                      style: Theme.of(context).textTheme.headlineLarge,
-                    ),
-                    TextField(
-                      controller: username,
-                      decoration: const InputDecoration(labelText: 'Username'),
-                    ),
-                    TextField(
-                      controller: password,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password'),
-                    ),
-                    if (status.isNotEmpty) Text(status),
-                    FilledButton(
-                      onPressed: busy ? null : login,
-                      child: Text(busy ? 'Signing in…' : 'Sign in'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    final title = queue ? 'Sync queue' : farm?['name'] ?? 'Assigned farms';
-    final items = queue
-        ? pending
-        : pending.where((r) => r['farm'] == farm?['id']).toList();
-    final saved = records.where(
-      (r) => r['farm'] == farm?['id'] && !items.any((p) => p['id'] == r['id']),
-    );
-    return Scaffold(
-      appBar: AppBar(
-        leading: !queue && farm != null
-            ? BackButton(onPressed: () => setState(() => farm = null))
-            : null,
-        title: const Text('Farm notebook'),
-        actions: [
-          IconButton(
-            tooltip: 'Sync now',
-            onPressed: busy ? null : sync,
-            icon: const Icon(Icons.sync),
-          ),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: busy ? null : logout,
-            icon: const Icon(Icons.logout),
-          ),
-        ],
+    final (stateText, tone) = changeLabel(row['state']);
+    return RecordRow(
+      leading: _TypeIcon(
+        row['photo'] != null
+            ? Icons.photo_camera_outlined
+            : Icons.visibility_outlined,
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 84),
-        children: [
-          Text(title, style: Theme.of(context).textTheme.headlineMedium),
-          Text(status),
-          const SizedBox(height: 16),
-          if (queue) ...[
-            if (items.isEmpty && changes.isEmpty)
-              const Text('No pending changes.'),
-            for (final change in changes)
-              ListTile(
-                title: Text(
-                  change['kind'] == 'farm'
-                      ? 'Farm'
-                      : change['kind'] == 'activity'
-                      ? 'Field activity'
-                      : 'Crop record',
-                ),
-                subtitle: Text('${change['state']} ${change['message']}'),
-                onTap:
-                    change['kind'] == 'activity' && change['state'] != 'blocked'
-                    ? () {
-                        final matches = farms.where(
-                          (f) => f['id'] == change['farm'],
-                        );
-                        if (matches.isNotEmpty) {
-                          setState(() {
-                            farm = matches.first;
-                            queue = false;
-                          });
-                        }
-                      }
-                    : null,
-              ),
-            ...items.map(pendingRow),
-          ] else if (farm == null) ...[
-            if (farms.isEmpty) const Text('No assigned farms available.'),
-            for (final f in farms)
-              ListTile(
-                leading: const Icon(Icons.agriculture_outlined),
-                title: Text(f['name']),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => setState(() => farm = f),
-              ),
-          ] else ...[
-            if (store!.role == 'Field Enumerator')
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
+      title: '${data['condition']}',
+      meta: [
+        [
+          formatDate(data['observed_on']),
+          if (queue) farmName(row['farm']),
+        ].where((v) => v.isNotEmpty).join(', '),
+        if (!conflict) humanize(row['message']),
+      ],
+      status: StatusLabel(stateText, tone: tone),
+      onTap: busy || !editable
+          ? null
+          : () => compose(row['farm'], local: row, remote: remote),
+      trailing: busy || !editable ? const SizedBox.shrink() : null,
+      body: conflict
+          ? _ConflictPanel(
+              server: remote == null
+                  ? null
+                  : [
+                      'Version ${remote['version']}: ${remote['condition']}',
+                      reviewLabel(remote['review_status']).$1,
+                      '${remote['notes'] ?? ''}',
+                      '${remote['issues'] ?? ''}',
+                      '${remote['correction_note'] ?? ''}',
+                    ].where((v) => v.trim().isNotEmpty).join('\n'),
+              actions: [
+                if (editable)
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    onPressed: busy
+                        ? null
+                        : () =>
+                              compose(row['farm'], local: row, remote: remote),
+                    child: const Text('Reapply my edits'),
+                  ),
+                OutlinedButton(
                   onPressed: busy
                       ? null
-                      : () => addFarm(
-                          current: farm!['data'] == null
-                              ? {'id': farm!['id'], 'name': farm!['name']}
-                              : jsonDecode(farm!['data']),
-                        ),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit farm'),
+                      : () async {
+                          await store!.db.delete(
+                            'pending',
+                            where: 'id=?',
+                            whereArgs: [row['id']],
+                          );
+                          await refresh();
+                        },
+                  child: const Text('Accept server version'),
                 ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Crop records',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                if (store!.role == 'Field Enumerator')
-                  TextButton.icon(
-                    onPressed: busy ? null : () => editCrop(),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add crop'),
-                  ),
               ],
-            ),
-            for (final row in crops.where(
-              (r) =>
-                  r['farm'] == farm!['id'] &&
-                  !changes.any((c) => c['id'] == r['id']),
-            ))
-              cropRow(jsonDecode(row['data'])),
-            for (final row in changes.where(
-              (r) => r['farm'] == farm!['id'] && r['kind'] == 'crop',
-            ))
-              cropRow(
-                jsonDecode(row['data']),
-                state: row['state'],
-                message: row['message'],
-              ),
-            const SizedBox(height: 24),
-            Text(
-              'Field observations',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            if (items.isEmpty && saved.isEmpty)
-              const Text('No observations recorded yet.'),
-            ...items.map(pendingRow),
-            for (final row in saved) recordRow(jsonDecode(row['data'])),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Field activities',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-                if (store!.role == 'Farm Operator')
-                  TextButton.icon(
-                    onPressed: busy ? null : () => editActivity(),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add activity'),
-                  ),
-              ],
-            ),
-            for (final row in activities.where(
-              (r) =>
-                  r['farm'] == farm!['id'] &&
-                  !changes.any((c) => c['id'] == r['id']),
-            ))
-              activityRow(jsonDecode(row['data'])),
-            for (final row in changes.where(
-              (r) => r['farm'] == farm!['id'] && r['kind'] == 'activity',
-            ))
-              activityRow(jsonDecode(row['data']), local: row),
-          ],
-        ],
-      ),
-      floatingActionButton: !queue && store!.role == 'Field Enumerator'
-          ? FloatingActionButton.extended(
-              onPressed: busy
-                  ? null
-                  : farm == null
-                  ? () => addFarm()
-                  : () => compose(farm!['id']),
-              icon: const Icon(Icons.add),
-              label: Text(farm == null ? 'Register farm' : 'Observation'),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: queue ? 1 : 0,
-        onDestinationSelected: (i) => setState(() {
-          queue = i == 1;
-          if (!queue) farm = null;
-        }),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              label: Text('${pending.length + changes.length}'),
-              isLabelVisible: pending.isNotEmpty || changes.isNotEmpty,
-              child: const Icon(Icons.sync),
-            ),
-            label: 'Sync queue',
-          ),
-        ],
-      ),
     );
   }
 
@@ -730,18 +664,29 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     final latest = matches.isEmpty
         ? null
         : jsonDecode(matches.first['data']) as Json;
-    return ListTile(
-      title: Text('${data['crop_type']} · ${data['variety']}'),
-      subtitle: Text(
-        'Planted ${data['planting_date']} · Expected ${data['expected_harvest_date']}${state == null ? '' : ' · $state'}${message == null || message.isEmpty ? '' : '\n$message'}${state == 'conflict' && latest != null ? '\nServer: ${latest['crop_type']} · ${latest['variety']}, ${latest['planting_date']} to ${latest['expected_harvest_date']}. Tap to review and reapply your changes.' : ''}',
-      ),
-      trailing: store!.role == 'Field Enumerator'
-          ? const Icon(Icons.edit_outlined)
+    final enumerator = store!.role == 'Field Enumerator';
+    final locked = state == 'blocked' || state == 'retry';
+    final (stateText, tone) = changeLabel(state);
+    return RecordRow(
+      leading: const _TypeIcon(Icons.grass_outlined),
+      title: '${data['crop_type']}, ${data['variety']}',
+      meta: [
+        'Planted ${formatDate(data['planting_date'])}',
+        'Harvest expected ${formatDate(data['expected_harvest_date'])}',
+        if (message != null && message.isNotEmpty) humanize(message),
+      ],
+      status: state == null ? null : StatusLabel(stateText, tone: tone),
+      body: state == 'conflict' && latest != null
+          ? _ConflictPanel(
+              server:
+                  '${latest['crop_type']}, ${latest['variety']}\n${formatDate(latest['planting_date'])} to ${formatDate(latest['expected_harvest_date'])}',
+              note: 'Tap the record to review and reapply your changes.',
+            )
           : null,
-      onTap:
-          busy ||
-              store!.role != 'Field Enumerator' ||
-              (state == 'blocked' || state == 'retry')
+      trailing: enumerator && !busy && !locked
+          ? const _EditHint()
+          : const SizedBox.shrink(),
+      onTap: busy || !enumerator || locked
           ? null
           : () => editCrop(
               data: state == 'conflict' && latest != null
@@ -751,546 +696,1297 @@ class _Notebook extends State<Notebook> with WidgetsBindingObserver {
     );
   }
 
+  bool canCorrectObservation(Json data) =>
+      store!.role == 'Field Enumerator' &&
+      data['review_status'] == 'needs_correction' &&
+      data['author_id'] == store!.account;
+
   Widget recordRow(Json data) {
-    final canEdit =
-        data['review_status'] == 'needs_correction' &&
-        data['author_id'] == store!.account;
-    return ListTile(
-      title: Text(data['condition']),
-      subtitle: Text(
-        [
-          data['observed_on'],
-          {
-            'pending_review': 'Pending Review',
-            'approved': 'Approved',
-            'needs_correction': 'Needs Correction',
-          }[data['review_status']],
-          data['issues'],
-          data['notes'],
-          data['correction_note'],
-        ].where((x) => x != null && x != '').join('\n'),
+    final canEdit = canCorrectObservation(data);
+    final (review, tone) = reviewLabel(data['review_status']);
+    return RecordRow(
+      leading: _TypeIcon(
+        data['has_photo'] == true
+            ? Icons.photo_camera_outlined
+            : Icons.visibility_outlined,
       ),
-      trailing: canEdit ? const Icon(Icons.edit_outlined) : null,
-      onTap: canEdit && !busy ? () => compose(farm!['id'], remote: data) : null,
+      title: '${data['condition']}',
+      meta: [
+        formatDate(data['observed_on']),
+        if ((data['issues'] ?? '') != '') 'Issues: ${data['issues']}',
+        '${data['notes'] ?? ''}',
+      ],
+      status: StatusLabel(review, tone: tone),
+      body: (data['correction_note'] ?? '') != ''
+          ? Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Notice(
+                'Reviewer: ${data['correction_note']}',
+                tone: Tone.danger,
+                icon: Icons.rate_review_outlined,
+              ),
+            )
+          : null,
+      onTap: busy ? null : () => openObservation(data, canEdit: canEdit),
     );
   }
-}
 
-const activityTypes = {
-  'land_preparation': 'Land preparation',
-  'planting': 'Planting',
-  'fertilization': 'Fertilization',
-  'irrigation': 'Irrigation',
-  'harvest': 'Harvest',
-};
-
-class ActivityForm extends StatefulWidget {
-  final Json? data;
-  final List<Json> crops;
-  const ActivityForm({super.key, this.data, required this.crops});
-
-  @override
-  State<ActivityForm> createState() => _ActivityFormState();
-}
-
-class _ActivityFormState extends State<ActivityForm> {
-  final form = GlobalKey<FormState>();
-  late String type = widget.data?['activity_type'] ?? 'land_preparation';
-  late String date =
-      widget.data?['performed_on'] ??
-      DateTime.now().toIso8601String().substring(0, 10);
-  late String? crop = widget.data?['crop_record'];
-  late String unit = widget.data?['unit'] ?? 'kg';
-  late final quantity = TextEditingController(
-    text: widget.data?['quantity']?.toString(),
-  );
-
-  @override
-  void dispose() {
-    quantity.dispose();
-    super.dispose();
+  Future<void> openObservation(Json data, {required bool canEdit}) async {
+    final farmId = farm!['id'];
+    final cropId = data['crop_record'];
+    final crop = crops
+        .where((c) => c['id'] == cropId)
+        .map((c) => jsonDecode(c['data']) as Json)
+        .firstOrNull;
+    final key = '${data['id']}@${data['version']}';
+    final (review, tone) = reviewLabel(data['review_status']);
+    final edit = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ObservationDetail(
+          data: data,
+          status: StatusLabel(review, tone: tone),
+          cropLabel: crop == null
+              ? null
+              : '${crop['crop_type']}, ${crop['variety']}',
+          canEdit: canEdit,
+          loadPhoto: data['has_photo'] == true
+              ? () async {
+                  final cached = photos[key];
+                  if (cached != null) return cached;
+                  final bytes = await (widget.photoWith ?? store!.photo)(
+                    farmId,
+                    data['id'],
+                  );
+                  photos[key] = bytes;
+                  return bytes;
+                }
+              : null,
+        ),
+      ),
+    );
+    if (edit == true && mounted && farm?['id'] == farmId) {
+      await compose(farmId, remote: data);
+    }
   }
 
+  // --------------------------------------------------------------- shell
+
+  int get waiting => pending.length + changes.length;
+
+  int get attention =>
+      pending.where((p) => attentionStates.contains(p['state'])).length +
+      changes.where((c) => attentionStates.contains(c['state'])).length;
+
+  String farmName(Object? id) {
+    final match = farms.where((f) => f['id'] == id);
+    return match.isEmpty ? '' : '${match.first['name']}';
+  }
+
+  Json farmData(Json f) => f['data'] == null
+      ? {'id': f['id'], 'name': f['name']}
+      : jsonDecode(f['data']) as Json;
+
+  void openFarm(Json f) => setState(() {
+    farm = f;
+    queue = false;
+    farmTab = store!.role == 'Farm Operator' ? 2 : 1;
+  });
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.data == null ? 'Add activity' : 'Edit activity'),
-    ),
-    body: Form(
-      key: form,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          DropdownButtonFormField<String>(
-            initialValue: type,
-            decoration: const InputDecoration(labelText: 'Activity type'),
-            items: activityTypes.entries
-                .map(
-                  (e) => DropdownMenuItem(value: e.key, child: Text(e.value)),
-                )
-                .toList(),
-            onChanged: (value) => setState(() => type = value!),
+  Widget build(BuildContext context) {
+    if (loading) {
+      return const Scaffold(
+        backgroundColor: LinangColors.forest,
+        body: Center(child: LinangMark(size: 64, reverse: true)),
+      );
+    }
+    if (store == null) {
+      return SignInScreen(
+        username: username,
+        password: password,
+        busy: busy,
+        error: status,
+        onSubmit: login,
+      );
+    }
+    final Widget page;
+    final Widget? action;
+    if (queue) {
+      page = outbox();
+      action = null;
+    } else if (farm == null) {
+      page = farmList();
+      action = store!.role == 'Field Enumerator'
+          ? _PrimaryAction(
+              label: 'Register farm',
+              icon: Icons.add_location_alt_outlined,
+              onPressed: busy ? null : () => addFarm(),
+            )
+          : null;
+    } else {
+      page = farmDetail();
+      action = farmAction();
+    }
+    return PopScope(
+      canPop: !queue && farm == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        setState(() {
+          if (farm != null) {
+            farm = null;
+          } else {
+            queue = false;
+          }
+        });
+      },
+      child: Scaffold(
+        body: AnimatedSwitcher(
+          duration: reduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          child: KeyedSubtree(
+            key: ValueKey('${queue}_${farm?['id']}'),
+            child: page,
           ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Date'),
-            subtitle: Text(date),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: () async {
-              final selected = await showDatePicker(
-                context: context,
-                initialDate: DateTime.parse(date),
-                firstDate: DateTime(1900),
-                lastDate: DateTime(2200),
-              );
-              if (selected != null) {
-                setState(
-                  () => date = selected.toIso8601String().substring(0, 10),
-                );
-              }
-            },
-          ),
-          if (type == 'harvest') ...[
-            DropdownButtonFormField<String>(
-              initialValue: widget.crops.any((c) => c['id'] == crop)
-                  ? crop
-                  : null,
-              decoration: const InputDecoration(labelText: 'Crop record'),
-              items: widget.crops
-                  .map(
-                    (c) => DropdownMenuItem<String>(
-                      value: c['id'],
-                      child: Text(
-                        '${c['crop_type']} · ${c['variety']} · ${c['planting_date']}',
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) => crop = value,
-              validator: (value) =>
-                  value == null ? 'Select a crop record.' : null,
+        ),
+        floatingActionButton: action,
+        floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: queue ? 1 : 0,
+          onDestinationSelected: (i) => setState(() {
+            queue = i == 1;
+            if (!queue) farm = null;
+          }),
+          destinations: [
+            const NavigationDestination(
+              icon: Icon(Icons.landscape_outlined),
+              selectedIcon: Icon(Icons.landscape),
+              label: 'Farms',
             ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: quantity,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+            NavigationDestination(
+              icon: Badge(
+                label: Text('$waiting'),
+                isLabelVisible: waiting > 0,
+                backgroundColor: LinangColors.harvest,
+                textColor: LinangColors.forest900,
+                child: const Icon(Icons.outbox_outlined),
               ),
-              decoration: const InputDecoration(labelText: 'Quantity'),
-              validator: (value) {
-                final parsed = double.tryParse(value ?? '');
-                return parsed == null || !parsed.isFinite || parsed <= 0
-                    ? 'Enter a positive quantity.'
-                    : null;
-              },
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField<String>(
-              initialValue: unit,
-              decoration: const InputDecoration(labelText: 'Unit'),
-              items: const [
-                DropdownMenuItem(value: 'kg', child: Text('Kilograms')),
-                DropdownMenuItem(value: 'sacks', child: Text('Sacks')),
-              ],
-              onChanged: (value) => unit = value!,
+              selectedIcon: Badge(
+                label: Text('$waiting'),
+                isLabelVisible: waiting > 0,
+                backgroundColor: LinangColors.harvest,
+                textColor: LinangColors.forest900,
+                child: const Icon(Icons.outbox),
+              ),
+              label: 'Outbox',
+              tooltip: waiting > 0
+                  ? 'Outbox, ${plural(waiting, 'change')} waiting'
+                  : 'Outbox',
             ),
           ],
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: () {
-              if (!form.currentState!.validate()) return;
-              Navigator.pop(context, {
-                'activity_type': type,
-                'performed_on': date,
-                'crop_record': type == 'harvest' ? crop : null,
-                'quantity': type == 'harvest' ? quantity.text.trim() : null,
-                'unit': type == 'harvest' ? unit : null,
-              });
-            },
-            child: const Text('Save activity'),
-          ),
-        ],
+        ),
       ),
-    ),
-  );
-}
-
-class ObservationForm extends StatefulWidget {
-  final Json? data;
-  final Uint8List? photo;
-  final bool hasPhoto;
-  final String? error;
-  final List<Json> crops;
-  const ObservationForm({
-    super.key,
-    this.data,
-    this.photo,
-    this.hasPhoto = false,
-    this.error,
-    this.crops = const [],
-  });
-  @override
-  State<ObservationForm> createState() => _ObservationFormState();
-}
-
-class _ObservationFormState extends State<ObservationForm> {
-  final key = GlobalKey<FormState>();
-  late final fields = {
-    for (final name in ['condition', 'issues', 'notes'])
-      name: TextEditingController(text: widget.data?[name]),
-  };
-  late String date =
-      widget.data?['observed_on'] ??
-      DateTime.now().toIso8601String().substring(0, 10);
-  late Uint8List? photo = widget.photo;
-  String message = '';
-  late String? cropId = widget.data?['crop_record'];
-  @override
-  void dispose() {
-    for (final c in fields.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Field observation')),
-    body: Form(
-      key: key,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Observation date'),
-            subtitle: Text(date),
-            onTap: () async {
-              final d = await showDatePicker(
-                context: context,
-                initialDate: DateTime.parse(date),
-                firstDate: DateTime(1900),
-                lastDate: DateTime(2200),
-              );
-              if (d != null) {
-                setState(() => date = d.toIso8601String().substring(0, 10));
-              }
-            },
-          ),
-          DropdownButtonFormField<String>(
-            initialValue: widget.crops.any((c) => c['id'] == cropId)
-                ? cropId
-                : null,
-            decoration: const InputDecoration(
-              labelText: 'Crop record (optional)',
-            ),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('No crop record')),
-              ...{for (final c in widget.crops) c['id']: c}.values.map(
-                (c) => DropdownMenuItem<String>(
-                  value: c['id'],
-                  child: Text('${c['crop_type']} · ${c['variety']}'),
-                ),
-              ),
-            ],
-            onChanged: (value) => setState(() => cropId = value),
-          ),
-          const SizedBox(height: 16),
-          for (final entry in fields.entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: TextFormField(
-                controller: entry.value,
-                maxLines: entry.key == 'notes' ? 3 : 1,
-                decoration: InputDecoration(
-                  labelText: {
-                    'condition': 'Condition',
-                    'issues': 'Issues (optional)',
-                    'notes': 'Field notes (optional)',
-                  }[entry.key],
-                ),
-                validator: (v) =>
-                    entry.key == 'condition' &&
-                        (v == null || v.trim().isEmpty || v.trim().length > 160)
-                    ? 'Enter a condition of 1 to 160 characters.'
-                    : null,
-              ),
-            ),
-          if (photo != null)
-            Image.memory(
-              photo!,
-              height: 180,
-              semanticLabel: 'Field photo saved with this observation',
-            ),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.photo_camera_outlined),
-            label: Text(
-              photo != null || widget.hasPhoto ? 'Replace photo' : 'Take photo',
-            ),
-            onPressed: () async {
-              try {
-                final f = await ImagePicker().pickImage(
-                  source: ImageSource.camera,
-                  maxWidth: 1800,
-                  imageQuality: 85,
-                );
-                if (f != null) {
-                  final bytes = await f.readAsBytes();
-                  if (mounted) setState(() => photo = bytes);
-                }
-              } catch (e) {
-                if (mounted) setState(() => message = 'Camera unavailable. $e');
-              }
-            },
-          ),
-          if ((widget.error ?? '').isNotEmpty) Text(widget.error!),
-          if (message.isNotEmpty) Text(message),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () {
-              if (key.currentState!.validate()) {
-                Navigator.pop(context, {
-                  'observed_on': date,
-                  'crop_record': cropId ?? '',
-                  for (final e in fields.entries) e.key: e.value.text.trim(),
-                  'photo': photo,
-                });
-              }
-            },
-            child: const Text('Save observation'),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class FarmForm extends StatefulWidget {
-  final Json? data;
-  const FarmForm({super.key, this.data});
-  @override
-  State<FarmForm> createState() => _FarmFormState();
-}
-
-class _FarmFormState extends State<FarmForm> {
-  final formKey = GlobalKey<FormState>();
-  late final name = TextEditingController(text: widget.data?['name']);
-  late final area = TextEditingController(
-    text: widget.data?['area']?.toString(),
-  );
-  Position? position;
-  String message = '';
-  bool locating = false;
-  @override
-  void dispose() {
-    name.dispose();
-    area.dispose();
-    super.dispose();
-  }
-
-  Future<void> locate() async {
-    setState(() {
-      locating = true;
-      message = '';
-    });
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        throw Exception('Turn on device location.');
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        throw Exception(
-          'Location permission denied. Allow location access in device settings.',
-        );
-      }
-      final result = await Geolocator.getCurrentPosition();
-      if (mounted) setState(() => position = result);
-    } catch (e) {
-      if (mounted) setState(() => message = 'Could not capture location. $e');
-    } finally {
-      if (mounted) setState(() => locating = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.data == null ? 'Register farm' : 'Edit farm'),
-    ),
-    body: Form(
-      key: formKey,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          TextFormField(
-            controller: name,
-            decoration: const InputDecoration(labelText: 'Farm name'),
-            maxLength: 120,
-            validator: (v) =>
-                v == null || v.trim().isEmpty ? 'Enter a farm name.' : null,
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: area,
-            decoration: const InputDecoration(labelText: 'Area in hectares'),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
-                ? 'Enter a positive area.'
-                : null,
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: locating ? null : locate,
-            icon: const Icon(Icons.my_location),
-            label: Text(
-              locating ? 'Capturing location...' : 'Capture location',
-            ),
-          ),
-          if (position == null && widget.data?['latitude'] != null)
-            Text(
-              'Saved location: ${widget.data!['latitude']}, ${widget.data!['longitude']}',
-            ),
-          if (position != null)
-            Text(
-              'Location captured: ${position!.latitude.toStringAsFixed(6)}, ${position!.longitude.toStringAsFixed(6)}',
-            ),
-          if (message.isNotEmpty) Text(message),
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: locating
-                ? null
-                : () {
-                    if (!formKey.currentState!.validate()) return;
-                    if (position == null && widget.data?['latitude'] == null) {
-                      setState(() => message = 'Capture the farm location.');
-                      return;
-                    }
-                    Navigator.pop(context, {
-                      'name': name.text.trim(),
-                      'area': area.text,
-                      'latitude':
-                          position?.latitude.toStringAsFixed(6) ??
-                          widget.data!['latitude'].toString(),
-                      'longitude':
-                          position?.longitude.toStringAsFixed(6) ??
-                          widget.data!['longitude'].toString(),
-                    });
-                  },
-            child: const Text('Save farm'),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class CropForm extends StatefulWidget {
-  final Json? data;
-  const CropForm({super.key, this.data});
-  @override
-  State<CropForm> createState() => _CropFormState();
-}
-
-class _CropFormState extends State<CropForm> {
-  final formKey = GlobalKey<FormState>();
-  late final type = TextEditingController(text: widget.data?['crop_type']);
-  late final variety = TextEditingController(text: widget.data?['variety']);
-  late String planting =
-      widget.data?['planting_date'] ??
-      DateTime.now().toIso8601String().substring(0, 10);
-  late String harvest = widget.data?['expected_harvest_date'] ?? planting;
-  String message = '';
-  @override
-  void dispose() {
-    type.dispose();
-    variety.dispose();
-    super.dispose();
-  }
-
-  Future<void> pickDate(bool isPlanting) async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: DateTime.parse(isPlanting ? planting : harvest),
-      firstDate: DateTime(1900),
-      lastDate: DateTime(2200),
     );
-    if (date != null) {
-      setState(() {
-        if (isPlanting) {
-          planting = date.toIso8601String().substring(0, 10);
-        } else {
-          harvest = date.toIso8601String().substring(0, 10);
-        }
-      });
-    }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.data == null ? 'Add crop record' : 'Edit crop record'),
+  Widget syncStrip() => _SyncStrip(
+    phase: phase,
+    message: status,
+    waiting: waiting,
+    attention: attention,
+    lastSynced: lastSynced,
+    onSync: busy ? null : sync,
+    onSignOut: busy ? null : showAccount,
+  );
+
+  Widget accountButton() => IconButton(
+    tooltip: 'Account and sign out',
+    onPressed: busy ? null : showAccount,
+    icon: CircleAvatar(
+      radius: 15,
+      backgroundColor: LinangColors.forest700,
+      child: Text(
+        store!.role == 'Farm Operator' ? 'FO' : 'FE',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     ),
-    body: Form(
-      key: formKey,
-      child: ListView(
-        padding: const EdgeInsets.all(20),
+  );
+
+  Future<void> showAccount() async {
+    final host = Uri.tryParse(store!.origin)?.host ?? store!.origin;
+    final signOut = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) {
+        final text = Theme.of(context).textTheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(gutter, 0, gutter, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                Text('Account', style: text.headlineSmall),
+                Surface(
+                  children: [
+                    _Fact('Role', store!.role),
+                    _Fact('Server', host),
+                    _Fact(
+                      'On this phone',
+                      waiting == 0
+                          ? 'Everything is synced'
+                          : '${plural(waiting, 'change')} not yet synced',
+                    ),
+                  ],
+                ),
+                if (waiting > 0)
+                  Notice(
+                    'Unsynced work stays on this phone. It sends after you sign in again with the same account.',
+                    tone: Tone.warning,
+                  ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: LinangColors.danger,
+                    side: const BorderSide(color: LinangColors.danger),
+                  ),
+                  onPressed: () => Navigator.pop(context, true),
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Sign out'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (signOut == true) await logout();
+  }
+
+  List<Widget> correctionRows() {
+    if (store!.role != 'Field Enumerator') return [];
+    final farmsById = {for (final f in farms) f['id']: f};
+    final pendingById = {for (final row in pending) row['id']: row};
+    final rows = <Widget>[];
+    for (final row in records) {
+      final targetFarm = farmsById[row['farm']];
+      final draft = pendingById[row['id']];
+      if (targetFarm == null ||
+          const {'pending', 'retry', 'blocked', 'restricted'}
+              .contains(draft?['state'])) {
+        continue;
+      }
+      final data = jsonDecode(row['data']) as Json;
+      if (!canCorrectObservation(data)) continue;
+      final note = '${data['correction_note'] ?? ''}'.trim();
+      rows.add(
+        RecordRow(
+          leading: const _TypeIcon(Icons.rate_review_outlined),
+          title: '${data['condition']}',
+          meta: ['${targetFarm['name']}', formatDate(data['observed_on'])],
+          body: note.isEmpty
+              ? null
+              : Text(
+                  'Reviewer: $note',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: LinangColors.danger,
+                  ),
+                ),
+          onTap: () async {
+            openFarm(targetFarm);
+            if (busy) return;
+            if (draft == null) {
+              await openObservation(data, canEdit: true);
+            } else {
+              await compose(row['farm'], local: draft, remote: data);
+            }
+          },
+        ),
+      );
+    }
+    return rows;
+  }
+
+  Widget farmList() {
+    final text = Theme.of(context).textTheme;
+    final enumerator = store!.role == 'Field Enumerator';
+    final corrections = correctionRows();
+    final today = DateTime.now();
+    final rows = farmsByDistance(
+      farms,
+      position: devicePosition,
+      coordinatesOf: (f) => farmCoordinates(farmData(f)),
+      nameOf: (f) => f['name'] as String,
+    );
+    final due = <Object?>{};
+    final harvest = <Object?, int>{};
+    final localCrops = changes.where((c) => c['kind'] == 'crop').toList();
+    final localCropIds = localCrops.map((c) => c['id']).toSet();
+    final effectiveCrops = [
+      ...crops.where((c) => !localCropIds.contains(c['id'])),
+      ...localCrops,
+    ];
+    final observations = [...records, ...pending];
+    for (final f in farms) {
+      final id = f['id'];
+      if (enumerator &&
+          isVisitDue(
+            observations
+                .where((r) => r['farm'] == id)
+                .map((r) => jsonDecode(r['data'])['observed_on']),
+            today,
+          )) {
+        due.add(id);
+      }
+      final days = daysUntilHarvest(
+        effectiveCrops
+            .where((c) => c['farm'] == id)
+            .map((c) => jsonDecode(c['data'])['expected_harvest_date']),
+        today,
+      );
+      if (days != null) harvest[id] = days;
+    }
+    final summary = [
+      if (due.isNotEmpty) '${due.length} due for a visit',
+      if (harvest.isNotEmpty) '${harvest.length} harvest soon',
+    ].join(', ');
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: ForestHead(
+            title: 'Your farms',
+            subtitle: farms.isEmpty
+                ? store!.role
+                : '${store!.role}, ${plural(farms.length, 'assigned farm')}',
+            extra: summary.isEmpty
+                ? null
+                : Text(
+                    summary,
+                    style: text.bodyMedium?.copyWith(
+                      color: LinangColors.forest100,
+                    ),
+                  ),
+            actions: [accountButton()],
+            bottom: syncStrip(),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(gutter, 20, gutter, 110),
+          sliver: SliverList.list(
+            children: [
+              if (corrections.isNotEmpty) ...[
+                SectionHead('Returned for correction (${corrections.length})'),
+                Surface(children: corrections),
+                const SizedBox(height: 20),
+              ],
+              if (farms.isEmpty)
+                EmptyNote(
+                  title: 'No farms yet',
+                  body: enumerator
+                      ? 'Register the first farm you visit. It is saved on this phone and synced when you have signal.'
+                      : 'Farms appear here once an administrator assigns them to you and the phone syncs.',
+                )
+              else
+                Surface(
+                  children: [
+                    for (final row in rows)
+                      farmRow(
+                        row.farm,
+                        distance: row.distance,
+                        due: due.contains(row.farm['id']),
+                        harvestDays: harvest[row.farm['id']],
+                      ),
+                  ],
+                ),
+              if (farms.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+                  child: Text(
+                    'A gold point on a farm means it has work saved on this phone that hasn\'t synced yet.',
+                    style: text.bodySmall?.copyWith(
+                      color: LinangColors.inkMuted,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget farmRow(
+    Json f, {
+    required double? distance,
+    required bool due,
+    required int? harvestDays,
+  }) {
+    final id = f['id'];
+    final data = farmData(f);
+    final cropCount =
+        crops.where((c) => c['farm'] == id).length +
+        changes
+            .where(
+              (c) =>
+                  c['farm'] == id &&
+                  c['kind'] == 'crop' &&
+                  !crops.any((r) => r['id'] == c['id']),
+            )
+            .length;
+    final obsCount =
+        records.where((r) => r['farm'] == id).length +
+        pending
+            .where(
+              (p) => p['farm'] == id && !records.any((r) => r['id'] == p['id']),
+            )
+            .length;
+    final mine = [
+      ...pending.where((p) => p['farm'] == id),
+      ...changes.where((c) => c['farm'] == id),
+    ];
+    final local = mine.length;
+    final urgent = mine
+        .where((r) => attentionStates.contains(r['state']))
+        .length;
+    final isNew = changes.any(
+      (c) =>
+          c['id'] == id &&
+          c['kind'] == 'farm' &&
+          !(jsonDecode(c['data'])['_edit'] == true),
+    );
+    final area = data['area'];
+    return RecordRow(
+      leading: FarmGlyph(waiting: local > 0),
+      title: '${f['name']}',
+      meta: [
+        [
+          if (area != null && '$area' != '') '$area ha',
+          plural(cropCount, 'crop'),
+          plural(obsCount, 'observation'),
+          if (distance != null) formatDistance(distance),
+        ].join(', '),
+        if (store!.role == 'Farm Operator' && data['enumerator_name'] != null)
+          'Enumerator: ${data['enumerator_name']}'
+        else if (store!.role != 'Farm Operator' &&
+            data.containsKey('operator_name'))
+          'Operator: ${data['operator_name'] ?? 'not assigned yet'}',
+      ],
+      body: Wrap(
+        spacing: 6,
+        runSpacing: 6,
         children: [
-          TextFormField(
-            controller: type,
-            maxLength: 120,
-            decoration: const InputDecoration(labelText: 'Crop type'),
-            validator: (v) =>
-                v == null || v.trim().isEmpty ? 'Enter a crop type.' : null,
+          ?(isNew
+              ? const StatusLabel('New, not yet on the server', tone: Tone.info)
+              : urgent > 0
+              ? StatusLabel(
+                  urgent == 1
+                      ? '1 needs your attention'
+                      : '$urgent need your attention',
+                  tone: Tone.warning,
+                )
+              : local > 0
+              ? StatusLabel(
+                  '${plural(local, 'change')} waiting to sync',
+                  tone: Tone.info,
+                )
+              : null),
+          if (due) const StatusLabel('Due for a visit', tone: Tone.warning),
+          if (harvestDays != null)
+            StatusLabel(
+              harvestDays == 0
+                  ? 'Harvest today'
+                  : 'Harvest in ${plural(harvestDays, 'day')}',
+              tone: Tone.success,
+            ),
+        ],
+      ),
+      onTap: () => openFarm(f),
+    );
+  }
+
+  Widget? farmAction() {
+    final enumerator = store!.role == 'Field Enumerator';
+    final operator = store!.role == 'Farm Operator';
+    return switch (farmTab) {
+      0 when enumerator => _PrimaryAction(
+        label: 'Add crop record',
+        icon: Icons.add,
+        onPressed: busy ? null : () => editCrop(),
+      ),
+      1 when enumerator => _PrimaryAction(
+        label: 'Record observation',
+        icon: Icons.add_a_photo_outlined,
+        onPressed: busy ? null : () => compose(farm!['id']),
+      ),
+      2 when operator => _PrimaryAction(
+        label: 'Log activity',
+        icon: Icons.add,
+        onPressed: busy ? null : () => editActivity(),
+      ),
+      _ => null,
+    };
+  }
+
+  Future<void> openFarmInMaps(Coordinates coordinates, String name) async {
+    final point = '${coordinates.latitude},${coordinates.longitude}';
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final label = Uri.encodeComponent(name)
+          .replaceAll('(', '%28')
+          .replaceAll(')', '%29');
+      final geo = Uri.parse('geo:$point?q=$point($label)');
+      try {
+        if (await launchUrl(geo, mode: LaunchMode.externalApplication)) return;
+      } catch (_) {
+        // Try the HTTPS link when there is no working geo handler.
+      }
+    }
+    final maps = Uri.parse(
+      'https://www.google.com/maps/search/?api=1&query=$point',
+    );
+    try {
+      if (await launchUrl(maps, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Report launch failures the same way as an unavailable handler.
+    }
+    notify('Could not open Maps.');
+  }
+
+  Widget farmDetail() {
+    final id = farm!['id'];
+    final data = farmData(farm!);
+    final enumerator = store!.role == 'Field Enumerator';
+    final items = pending.where((r) => r['farm'] == id).toList();
+    final saved = records
+        .where((r) => r['farm'] == id && !items.any((p) => p['id'] == r['id']))
+        .toList();
+    final serverCrops = crops
+        .where(
+          (r) => r['farm'] == id && !changes.any((c) => c['id'] == r['id']),
+        )
+        .toList();
+    final localCrops = changes
+        .where((r) => r['farm'] == id && r['kind'] == 'crop')
+        .toList();
+    final serverActivities = activities
+        .where(
+          (r) => r['farm'] == id && !changes.any((c) => c['id'] == r['id']),
+        )
+        .toList();
+    final localActivities = changes
+        .where((r) => r['farm'] == id && r['kind'] == 'activity')
+        .toList();
+    final counts = [
+      serverCrops.length + localCrops.length,
+      items.length + saved.length,
+      serverActivities.length + localActivities.length,
+    ];
+    final coordinates = farmCoordinates(data);
+    final lat = coordinates?.latitude;
+    final lng = coordinates?.longitude;
+    final List<Widget> rows;
+    final Widget empty;
+    switch (farmTab) {
+      case 0:
+        rows = [
+          for (final row in serverCrops) cropRow(jsonDecode(row['data'])),
+          for (final row in localCrops)
+            cropRow(
+              jsonDecode(row['data']),
+              state: row['state'],
+              message: row['message'],
+            ),
+        ];
+        empty = EmptyNote(
+          title: 'No crop records',
+          body: enumerator
+              ? 'Add what is planted here, with planting and expected harvest dates.'
+              : 'The field enumerator adds crop records for this farm.',
+        );
+      case 1:
+        rows = [
+          ...items.map(pendingRow),
+          for (final row in saved) recordRow(jsonDecode(row['data'])),
+        ];
+        empty = EmptyNote(
+          title: 'No observations yet',
+          body: enumerator
+              ? 'Record what you see on each visit: crop condition, issues and a photo.'
+              : 'Observations recorded by the field enumerator appear here.',
+        );
+      default:
+        final queuedActivities = localActivities.where(
+          (row) => const {'pending', 'retry'}.contains(row['state']),
+        );
+        final queuedActivityIds = queuedActivities.map((row) => row['id']).toSet();
+        final harvestTotals = harvestTotalsByCrop([
+          for (final row in activities)
+            if (row['farm'] == id && !queuedActivityIds.contains(row['id']))
+              jsonDecode(row['data']) as Json,
+          for (final row in queuedActivities) jsonDecode(row['data']) as Json,
+        ]);
+        Widget buildActivity(Json row, {bool local = false}) {
+          final activity = jsonDecode(row['data']) as Json;
+          return activityRow(
+            activity,
+            local: local ? row : null,
+            cropHarvest: activity['activity_type'] == 'harvest'
+                ? harvestTotals[activity['crop_record']]
+                : null,
+            farmArea: data['area'],
+          );
+        }
+
+        rows = [
+          ...serverActivities.map(buildActivity),
+          for (final row in localActivities) buildActivity(row, local: true),
+        ];
+        empty = EmptyNote(
+          title: 'No field activities',
+          body: store!.role == 'Farm Operator'
+              ? 'Log land preparation, planting, fertilization, irrigation and harvests as you do them.'
+              : 'The farm operator logs activities and harvests here.',
+        );
+    }
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: ForestHead(
+            leading: IconButton(
+              tooltip: 'Back to farms',
+              color: Colors.white,
+              onPressed: () => setState(() => farm = null),
+              icon: const BackButtonIcon(),
+            ),
+            compact: true,
+            title: '${farm!['name']}',
+            subtitle: [
+              if ((data['area'] ?? '') != '') '${data['area']} hectares',
+              if (lat != null && lng != null)
+                '${lat.abs().toStringAsFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${lng.abs().toStringAsFixed(4)}° ${lng >= 0 ? 'E' : 'W'}',
+            ].join('\n'),
+            extra: data.containsKey('operator_name')
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _Person(
+                          role: 'Operator',
+                          name: data['operator_name'] ?? 'Not assigned yet',
+                          missing: data['operator_name'] == null,
+                        ),
+                        if (data['enumerator_name'] != null)
+                          _Person(
+                            role: 'Enumerator',
+                            name: data['enumerator_name'],
+                          ),
+                      ],
+                    ),
+                  )
+                : null,
+            actions: [
+              if (coordinates != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  onPressed: () =>
+                      openFarmInMaps(coordinates, '${farm!['name']}'),
+                  icon: const Icon(Icons.map_outlined, size: 20),
+                  label: const Text('Open in Maps'),
+                ),
+              if (enumerator)
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  onPressed: busy ? null : () => addFarm(current: data),
+                  icon: const Icon(Icons.edit_outlined, size: 20),
+                  label: const Text('Edit farm'),
+                ),
+            ],
+            bottom: syncStrip(),
           ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: variety,
-            maxLength: 120,
-            decoration: const InputDecoration(labelText: 'Variety'),
-            validator: (v) =>
-                v == null || v.trim().isEmpty ? 'Enter a variety.' : null,
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(gutter, 16, gutter, 110),
+          sliver: SliverList.list(
+            children: [
+              _Segmented(
+                labels: const ['Crops', 'Observations', 'Activities'],
+                counts: counts,
+                selected: farmTab,
+                onChanged: (i) => setState(() => farmTab = i),
+              ),
+              const SizedBox(height: 16),
+              if (rows.isEmpty) empty else Surface(children: rows),
+            ],
           ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Planting date'),
-            subtitle: Text(planting),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: () => pickDate(true),
+        ),
+      ],
+    );
+  }
+
+  Widget outbox() {
+    const attention = attentionStates;
+    final changeRows = [
+      for (final change in changes)
+        (change, attention.contains(change['state'])),
+    ];
+    final pendingRows = [
+      for (final row in pending) (row, attention.contains(row['state'])),
+    ];
+    List<Widget> section(bool urgent) => [
+      for (final (c, a) in changeRows)
+        if (a == urgent) changeRow(c),
+      for (final (p, a) in pendingRows)
+        if (a == urgent) pendingRow(p),
+    ];
+    final urgent = section(true), waitingRows = section(false);
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: ForestHead(
+            title: 'Outbox',
+            subtitle: waiting == 0
+                ? 'Nothing waiting on this phone'
+                : '${plural(waiting, 'change')} saved on this phone',
+            actions: [accountButton()],
+            bottom: syncStrip(),
           ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Expected harvest date'),
-            subtitle: Text(harvest),
-            trailing: const Icon(Icons.calendar_today),
-            onTap: () => pickDate(false),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(gutter, 20, gutter, 32),
+          sliver: SliverList.list(
+            children: [
+              if (waiting == 0)
+                const EmptyNote(
+                  title: 'Everything is synced',
+                  body: 'Records you save without signal wait here, then send on their own when the phone is back online.',
+                ),
+              if (urgent.isNotEmpty) ...[
+                SectionHead(
+                  'Needs your attention',
+                  note: 'These won\'t send until you fix or resolve them.',
+                ),
+                Surface(children: urgent),
+                const SizedBox(height: 28),
+              ],
+              if (waitingRows.isNotEmpty) ...[
+                SectionHead(
+                  'Waiting to send',
+                  note: 'These send on their own when there is a connection.',
+                ),
+                Surface(children: waitingRows),
+              ],
+            ],
           ),
-          if (message.isNotEmpty) Text(message),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () {
-              if (!formKey.currentState!.validate()) return;
-              if (harvest.compareTo(planting) < 0) {
-                setState(
-                  () => message =
-                      'Expected harvest must be on or after planting.',
-                );
-                return;
+        ),
+      ],
+    );
+  }
+
+  Widget changeRow(Json change) {
+    final data = jsonDecode(change['data']) as Json;
+    final kind = change['kind'];
+    final (stateText, tone) = changeLabel(change['state']);
+    final title = switch (kind) {
+      'farm' => 'Farm: ${data['name'] ?? ''}',
+      'activity' =>
+        'Activity: ${activityTypes[data['activity_type']] ?? data['activity_type']}',
+      _ => 'Crop record: ${data['crop_type'] ?? ''}',
+    };
+    final opensFarm = kind != 'farm' && change['state'] != 'blocked';
+    return RecordRow(
+      leading: _TypeIcon(switch (kind) {
+        'farm' => Icons.landscape_outlined,
+        'activity' => activityIcons[data['activity_type']],
+        _ => Icons.grass_outlined,
+      }),
+      title: title,
+      meta: [
+        if (kind != 'farm') farmName(change['farm']),
+        humanize(change['message']),
+      ],
+      status: StatusLabel(stateText, tone: tone),
+      onTap: opensFarm
+          ? () {
+              final matches = farms.where((f) => f['id'] == change['farm']);
+              if (matches.isNotEmpty) {
+                openFarm(matches.first);
+                setState(() => farmTab = kind == 'activity' ? 2 : 0);
               }
-              Navigator.pop(context, {
-                'crop_type': type.text.trim(),
-                'variety': variety.text.trim(),
-                'planting_date': planting,
-                'expected_harvest_date': harvest,
-              });
-            },
-            child: const Text('Save crop record'),
+            }
+          : null,
+      trailing: opensFarm ? null : const SizedBox.shrink(),
+    );
+  }
+}
+
+// ------------------------------------------------------------- labels
+
+const attentionStates = {
+  'invalid',
+  'conflict',
+  'blocked',
+  'upload_failed',
+  'restricted',
+};
+
+/// Server messages name fields by their API keys ("expected_harvest_date: …").
+/// Show them the way the forms label them.
+String humanize(Object? message) =>
+    '${message ?? ''}'.replaceAllMapped(RegExp(r'(^|\n)([a-z_]+): '), (m) {
+      final words = m[2]!.replaceAll('_', ' ');
+      return '${m[1]}${words[0].toUpperCase()}${words.substring(1)}: ';
+    });
+
+(String, Tone) changeLabel(Object? state) => switch (state) {
+  'pending' => ('Waiting to sync', Tone.info),
+  'retry' => ('Sync interrupted, will retry', Tone.warning),
+  'invalid' => ('Needs a fix', Tone.danger),
+  'conflict' => ('Changed on the server', Tone.warning),
+  'blocked' => ('Farm access removed', Tone.danger),
+  'upload_failed' => ('Photo not sent yet', Tone.warning),
+  'restricted' => ('Not allowed', Tone.danger),
+  _ => ('${state ?? ''}', Tone.neutral),
+};
+
+(String, Tone) reviewLabel(Object? status) => switch (status) {
+  'pending_review' => ('Pending review', Tone.info),
+  'approved' => ('Approved', Tone.success),
+  'needs_correction' => ('Needs correction', Tone.danger),
+  _ => ('${status ?? 'Unreviewed'}', Tone.neutral),
+};
+
+String unitLabel(Object? unit) => unit == 'sacks' ? 'sacks' : 'kg';
+
+String _quantity(Object? value) {
+  final n = double.tryParse('$value');
+  if (n == null) return '${value ?? ''}';
+  return n == n.roundToDouble() ? n.toStringAsFixed(0) : '$n';
+}
+
+// ------------------------------------------------------- private parts
+
+class _TypeIcon extends StatelessWidget {
+  const _TypeIcon(this.icon);
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: LinangColors.paper,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: LinangColors.line),
+      ),
+      child: Icon(
+        icon ?? Icons.circle_outlined,
+        size: 21,
+        color: LinangColors.forest700,
+      ),
+    ),
+  );
+}
+
+class _EditHint extends StatelessWidget {
+  const _EditHint();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.only(top: 2),
+    child: Icon(
+      Icons.edit_outlined,
+      size: 20,
+      color: LinangColors.forest700,
+      semanticLabel: 'Edit',
+    ),
+  );
+}
+
+class _ConflictPanel extends StatelessWidget {
+  const _ConflictPanel({this.server, this.note, this.actions = const []});
+  final String? server;
+  final String? note;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(top: 10),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: LinangColors.paper,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: LinangColors.line),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 6,
+      children: [
+        const Text(
+          'On the server now',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 13,
+            color: LinangColors.warning,
+          ),
+        ),
+        if (server != null)
+          Text(server!, style: const TextStyle(height: 1.4, fontSize: 14.5)),
+        if (note != null)
+          Text(
+            note!,
+            style: const TextStyle(color: LinangColors.inkMuted, fontSize: 13),
+          ),
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, runSpacing: 8, children: actions),
+        ],
+      ],
+    ),
+  );
+}
+
+class _Fact extends StatelessWidget {
+  const _Fact(this.label, this.value);
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 116,
+          child: Text(
+            label,
+            style: const TextStyle(color: LinangColors.inkMuted),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _PrimaryAction extends StatelessWidget {
+  const _PrimaryAction({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: gutter),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x2E0E2A1F),
+            blurRadius: 18,
+            offset: Offset(0, 6),
           ),
         ],
       ),
+      child: FilledButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        label: Text(label),
+      ),
+    ),
+  );
+}
+
+/// Switches between the three record types of one farm. The selected segment
+/// is the one thing that floats, as on the web.
+class _Segmented extends StatelessWidget {
+  const _Segmented({
+    required this.labels,
+    required this.counts,
+    required this.selected,
+    required this.onChanged,
+  });
+  final List<String> labels;
+  final List<int> counts;
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: LinangColors.paper200,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: Semantics(
+              selected: i == selected,
+              button: true,
+              label: '${labels[i]}, ${counts[i]}',
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(i),
+                child: AnimatedContainer(
+                  duration: reduceMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 160),
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: i == selected ? Colors.white : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    boxShadow: i == selected
+                        ? const [
+                            BoxShadow(
+                              color: Color(0x1A163C2D),
+                              blurRadius: 6,
+                              offset: Offset(0, 1),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${counts[i]}',
+                        style: TextStyle(
+                          fontFamily: linangDisplayFont,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          height: 1.1,
+                          color: i == selected
+                              ? LinangColors.forest
+                              : LinangColors.inkMuted,
+                        ),
+                      ),
+                      Text(
+                        labels[i],
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: i == selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: i == selected
+                              ? LinangColors.forest
+                              : LinangColors.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// The sync line under every page head: what the phone is doing with your
+/// records right now, in plain words, and a way to sync on demand.
+class _SyncStrip extends StatelessWidget {
+  const _SyncStrip({
+    required this.phase,
+    required this.message,
+    required this.waiting,
+    required this.attention,
+    required this.lastSynced,
+    required this.onSync,
+    required this.onSignOut,
+  });
+  final VoidCallback? onSignOut;
+  final SyncPhase phase;
+  final String message;
+  final int waiting;
+  final int attention;
+  final DateTime? lastSynced;
+  final VoidCallback? onSync;
+
+  @override
+  Widget build(BuildContext context) {
+    final waitingNote = waiting > 0
+        ? '${plural(waiting, 'change')} saved on this phone.'
+        : 'Your work is saved on this phone.';
+    final (
+      IconData icon,
+      Color color,
+      String title,
+      String detail,
+    ) = switch (phase) {
+      SyncPhase.syncing => (
+        Icons.sync,
+        LinangColors.harvest,
+        'Syncing',
+        waiting > 0
+            ? 'Sending ${plural(waiting, 'change')}…'
+            : 'Checking for updates…',
+      ),
+      SyncPhase.synced when attention > 0 => (
+        Icons.report_gmailerrorred,
+        LinangColors.harvest,
+        'Synced, with ${attention == 1 ? '1 item' : '$attention items'} to check',
+        'Open the outbox to fix or resolve ${attention == 1 ? 'it' : 'them'}.',
+      ),
+      SyncPhase.synced => (
+        Icons.cloud_done_outlined,
+        const Color(0xffa9d18e),
+        'Up to date',
+        '',
+      ),
+      SyncPhase.offline => (
+        Icons.cloud_off_outlined,
+        LinangColors.harvest,
+        'Offline',
+        waitingNote,
+      ),
+      SyncPhase.unreachable => (
+        Icons.cloud_off_outlined,
+        LinangColors.harvest,
+        'Server not reachable',
+        '$waitingNote Retrying in 30 seconds.',
+      ),
+      SyncPhase.expired => (
+        Icons.lock_clock_outlined,
+        const Color(0xffffb4a8),
+        'Session expired',
+        'Sign out, then sign in again with the same account.',
+      ),
+      SyncPhase.failed => (
+        Icons.error_outline,
+        const Color(0xffffb4a8),
+        'Sync stopped',
+        message,
+      ),
+      SyncPhase.idle => (
+        Icons.cloud_queue,
+        LinangColors.forest100,
+        lastSynced == null ? 'Not synced yet' : 'Ready to sync',
+        waitingNote,
+      ),
+    };
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Container(
+        color: LinangColors.forest900,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(gutter, 8, 8, 8),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Icon(icon, color: color, size: 22),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '$title\n',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                          TextSpan(
+                            text: [
+                              if (lastSynced case final time?)
+                                formatLastSynced(time, DateTime.now()),
+                              if (detail.isNotEmpty) detail,
+                            ].join('\n'),
+                            style: const TextStyle(
+                              color: LinangColors.forest100,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                      style: const TextStyle(height: 1.35),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: LinangColors.harvest,
+                      disabledForegroundColor: LinangColors.forest100
+                          .withValues(alpha: .5),
+                    ),
+                    onPressed: phase == SyncPhase.expired ? onSignOut : onSync,
+                    child: Text(
+                      phase == SyncPhase.expired ? 'Sign out' : 'Sync now',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 3,
+              child: phase == SyncPhase.syncing
+                  ? const LinearProgressIndicator(minHeight: 3)
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Person extends StatelessWidget {
+  const _Person({required this.role, required this.name, this.missing = false});
+  final String role;
+  final String name;
+  final bool missing;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
+    decoration: BoxDecoration(
+      color: LinangColors.forest700,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$role  ',
+            style: const TextStyle(color: LinangColors.forest100),
+          ),
+          TextSpan(
+            text: name,
+            style: TextStyle(
+              color: missing ? LinangColors.harvest : Colors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+      style: const TextStyle(fontSize: 13.5),
     ),
   );
 }

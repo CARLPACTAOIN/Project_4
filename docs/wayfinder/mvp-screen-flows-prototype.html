@@ -1,0 +1,493 @@
+<!doctype html>
+<!-- Operate wireframe. Compare farm-first, task-first and records-first navigation. Variance 5, motion 1, density 5. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project 4 · Screen flow prototype</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #eef2ef;
+      --paper: #fcfdfb;
+      --ink: #172820;
+      --muted: #46594e;
+      --line: #7f9284;
+      --soft: #e5efe7;
+      --accent: #24563c;
+      --on-accent: #f5fcf7;
+      --radius: 8px;
+      --switcher-layer: 2;
+      font: 16px/1.5 "Segoe UI", system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #151f19;
+        --paper: #1e2c23;
+        --ink: #eff7ef;
+        --muted: #c2d2c5;
+        --line: #819687;
+        --soft: #293b2e;
+        --accent: #a3d5ac;
+        --on-accent: #172a1c;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--page); color: var(--ink); }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { line-height: 1.18; text-wrap: balance; }
+    h1 { font-size: clamp(1.75rem, 4vw, 2.75rem); letter-spacing: -.035em; margin-block: 4px 8px; }
+    h2 { font-size: 1.35rem; }
+    h3 { font-size: 1rem; }
+    p { max-width: 65ch; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button, input, select, textarea {
+      min-height: 44px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--paper);
+      padding: 8px 12px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    @media (hover: hover) and (pointer: fine) {
+      button:hover { background: var(--soft); }
+      button.primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--paper)); }
+    }
+    button:active { transform: translateY(1px); }
+    button:disabled { opacity: .62; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    button.primary, button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    textarea { min-height: 64px; resize: vertical; }
+    small, .muted { color: var(--muted); }
+    .shell { width: min(100% - 32px, 1060px); margin: 0 auto; padding: 28px 0 104px; }
+    .intro { margin-bottom: 22px; }
+    .controls, .actions, .pane-head, .phone-nav, .segments {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .controls { gap: 12px 20px; margin-bottom: 16px; }
+    .control { display: grid; gap: 4px; }
+    .control > span { font-size: .82rem; font-weight: 650; }
+    .previews { display: grid; grid-template-columns: minmax(300px, 388px) minmax(0, 1fr); gap: 20px; align-items: start; }
+    .pane { border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); overflow: hidden; min-width: 0; }
+    .pane-head { min-height: 58px; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+    .pane-head button { border-color: transparent; font-size: .88rem; }
+    .phone-screen { min-height: 390px; padding: 18px 16px; display: grid; align-content: start; gap: 14px; }
+    .phone-nav { padding: 8px 12px; border-top: 1px solid var(--line); }
+    .phone-nav > button { flex: 1; }
+    .admin-screen { padding: 18px; display: grid; gap: 16px; }
+    .stack { display: grid; gap: 8px; }
+    .fields { display: grid; gap: 10px; }
+    .fields label { display: grid; gap: 4px; font-weight: 600; }
+    .fields input, .fields select, .fields textarea { min-width: 0; width: 100%; font-weight: 400; }
+    .row { width: 100%; padding: 12px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left; display: grid; gap: 2px; }
+    .row span { font-size: .875rem; font-weight: 400; color: var(--muted); }
+    .task { min-height: 52px; text-align: left; }
+    .task + .task { margin-top: 4px; }
+    .status { padding: 12px; background: var(--soft); border-radius: var(--radius); display: grid; gap: 4px; overflow-wrap: anywhere; }
+    .photo { min-height: 84px; display: grid; place-items: center; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); }
+    .facts { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 0; }
+    .facts dt { color: var(--muted); }
+    .facts dd { margin: 0; }
+    .tables { width: 100%; border-collapse: collapse; font-size: .91rem; }
+    .tables caption { text-align: left; font-weight: 650; padding-bottom: 6px; }
+    .tables th, .tables td { padding: 8px; text-align: left; border-bottom: 1px solid var(--line); }
+    .admin-note { display: grid; gap: 4px; }
+    .switcher {
+      position: fixed;
+      z-index: var(--switcher-layer);
+      inset: auto auto max(12px, env(safe-area-inset-bottom)) 50%;
+      transform: translateX(-50%);
+      display: flex;
+      width: min(330px, calc(100% - 28px));
+      align-items: center;
+      gap: 6px;
+      padding: 5px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--paper);
+    }
+    .switcher output { flex: 1; text-align: center; font-weight: 650; }
+    @media (max-width: 770px) {
+      .previews { grid-template-columns: minmax(0, 1fr); }
+      .shell { width: min(100% - 24px, 500px); padding-top: 16px; }
+      .phone-screen { min-height: 300px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="intro">
+      <small>Project 4 · Wireframe prototype</small>
+      <h1>MVP screen flows</h1>
+      <p>Compare where users start work and how an observation moves from Flutter to Django review.</p>
+    </header>
+    <div class="controls">
+      <label class="control"><span>Mobile role</span>
+        <select id="role">
+          <option value="enumerator">Field Enumerator</option>
+          <option value="operator">Farm Operator</option>
+        </select>
+      </label>
+      <label class="control"><span>Preview state</span>
+        <select id="scenario">
+          <option value="demo">Demo flow</option>
+          <option value="signin">Sign-in screen</option>
+          <option value="expiry">Session expired</option>
+          <option value="blocked">Farm access removed</option>
+          <option value="conflict">Conflicting edit</option>
+          <option value="correction">Correction requested</option>
+        </select>
+      </label>
+    </div>
+    <div class="previews">
+      <section class="pane" aria-label="Flutter preview">
+        <header class="pane-head"><strong>Flutter</strong><button id="connection" data-action="connection">Offline</button></header>
+        <div id="phone" class="phone-screen"></div>
+        <nav class="phone-nav" aria-label="Mobile navigation">
+          <button data-action="home">Home</button>
+          <button data-action="queue">Sync queue</button>
+        </nav>
+      </section>
+      <section class="pane" aria-label="Django preview">
+        <header class="pane-head">
+          <strong>Django · Administrator</strong>
+          <div class="actions">
+            <button id="reviewTab" data-action="admin-review">Review</button>
+            <button id="reportTab" data-action="admin-reports">Reports</button>
+            <button id="assignTab" data-action="admin-assignments">Assignments</button>
+          </div>
+        </header>
+        <div id="admin" class="admin-screen"></div>
+      </section>
+    </div>
+  </main>
+  <nav class="switcher" aria-label="Compare mobile layouts">
+    <button data-action="previous" aria-label="Previous layout">←</button>
+    <output id="layout" aria-live="polite"></output>
+    <button data-action="next" aria-label="Next layout">→</button>
+  </nav>
+  <script>
+    const layouts = ['Farm first', 'Task first', 'Records first'];
+    const keys = ['A', 'B', 'C'];
+    const initialVariant = keys.indexOf(new URLSearchParams(location.search).get('variant'));
+    let variant = Math.max(initialVariant, 0);
+    let role = 'enumerator';
+    let scenario = 'demo';
+    let page = 'home';
+    let farm = 'Riverside Farm';
+    let section = 'Crops';
+    let form = 'Observation';
+    let online = false;
+    let photo = false;
+    let adminTab = 'review';
+    let assignedOperator = 'Sample operator';
+    let assignmentSaved = false;
+    let queued = [];
+    let submitted = null;
+    let phoneStatus = '';
+    let correctionNote = '';
+    let syncMessage = '';
+
+    const phone = document.querySelector('#phone');
+    const admin = document.querySelector('#admin');
+    const farms = () => role === 'enumerator' ? ['Riverside Farm', 'Hilltop Farm'] : ['Riverside Farm'];
+    const safeText = (value) => value.replace(/[&<>]/g, (character) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'})[character]);
+    const button = (text, action, options = '') => `<button type="button" data-action="${action}" ${options}>${text}</button>`;
+    const primary = (text, action) => button(text, action, 'class="primary"');
+    const status = (title, message) => `<div class="status"><strong>${title}</strong><span>${message}</span></div>`;
+    const back = () => button('Back to home', 'home');
+    const sections = ['Crops', 'Observations', 'Activities'];
+    const actionsByRole = {
+      enumerator: [['Observation', 'Record observation'], ['Crop', 'Add crop'], ['Farm', 'Register farm']],
+      operator: [['Activity', 'Log activity'], ['Harvest', 'Log harvest']]
+    };
+
+    function farmRows(action) {
+      return farms().map((name) => button(name, action, `class="row" data-value="${name}"`)).join('');
+    }
+
+    function taskButtons(action) {
+      return actionsByRole[role].map(([type, label]) => button(label, action, `class="task" data-value="${type}"`)).join('');
+    }
+
+    function farmFirst() {
+      const register = role === 'enumerator' ? button('Register farm', 'form', 'data-value="Farm"') : '';
+      return `<h2>Assigned farms</h2><div>${farmRows('farm')}</div>${register}`;
+    }
+
+    function taskFirst() {
+      return `<h2>Start field work</h2><div class="stack">${taskButtons('task')}</div>${button('Browse farm records', 'browse')}`;
+    }
+
+    function recordsFirst() {
+      const register = role === 'enumerator' ? button('Register farm', 'form', 'data-value="Farm"') : '';
+      const options = farms().map((name) => `<option${farm === name ? ' selected' : ''}>${name}</option>`).join('');
+      return `<h2>Farm records</h2><label class="control"><span>Assigned farm</span><select id="farmFilter">${options}</select></label>${sectionTabs()}${recordList()}${register}`;
+    }
+
+    function sectionTabs() {
+      return `<nav class="segments" aria-label="Farm record types">${sections.map((name) => button(name, 'section', `aria-pressed="${section === name}" data-value="${name}"`)).join('')}</nav>`;
+    }
+
+    function recordList() {
+      if (section === 'Crops') {
+        const add = role === 'enumerator' ? primary('Add crop', 'new-crop') : '';
+        return `<div class="row"><strong>Rice · RC 222</strong><span>Planted 12 July · Expected harvest 15 October</span></div>${add}`;
+      }
+      if (section === 'Activities') {
+        const add = role === 'operator' ? primary('Log activity', 'new-activity') + button('Log harvest', 'form', 'data-value="Harvest"') : '';
+        return `<div class="row"><strong>Irrigation</strong><span>18 August</span></div><div class="actions">${add}</div>`;
+      }
+      const current = submitted?.farm === farm && phoneStatus;
+      const label = current || 'Sample observation';
+      const condition = current ? safeText(submitted.condition) : 'Leaf condition';
+      const add = role === 'enumerator' ? primary('Record observation', 'new-observation') : '';
+      return `${button(`${condition}<span>${label}</span>`, 'result', 'class="row"')}${add}`;
+    }
+
+    function cropPick(required) {
+      const empty = required ? '' : '<option value="">No specific crop</option>';
+      return `<label>Crop<select>${empty}<option>Rice · RC 222</option></select></label>`;
+    }
+
+    function formFields() {
+      if (form === 'Farm') {
+        return `<label>Farm name<input value="New sample farm" required></label><label>Area (ha)<input type="number" min=".01" step=".01" value="1.25" required></label>${button('Capture sample GPS', 'gps')}<small id="gpsResult">Sample coordinates appear after capture.</small>`;
+      }
+      if (form === 'Farm edit') {
+        return `<label>Farm name<input value="${farm}" required></label><label>Area (ha)<input type="number" min=".01" step=".01" value="1.50" required></label>`;
+      }
+      if (form === 'Crop') {
+        return '<label>Crop type<input value="Rice" required></label><label>Variety<input value="RC 222" required></label><label>Planting date<input type="date" value="2026-07-12" required></label><label>Expected harvest date<input type="date" value="2026-10-15" required></label>';
+      }
+      if (form === 'Observation') {
+        return `<label>Observation date<input type="date" value="2026-08-20" required></label>${cropPick(false)}
+          <label>Condition<input name="condition" value="Yellowing leaves" required></label><label>Issues<input></label><label>Field notes<textarea>Yellowing near the edge of the plot.</textarea></label>
+          ${button(photo ? 'Sample photo attached' : 'Attach sample photo', 'photo', `aria-pressed="${photo}"`)}`;
+      }
+      const types = ['Land preparation', 'Planting', 'Fertilization', 'Irrigation', 'Harvest'];
+      const selected = form === 'Harvest' ? 'Harvest' : 'Irrigation';
+      const options = types.map((name) => `<option${name === selected ? ' selected' : ''}>${name}</option>`).join('');
+      return `<label>Activity date<input type="date" value="2026-08-20" required></label><label>Activity type<select id="activityType">${options}</select></label>
+        <div id="harvestFields" class="fields"${selected === 'Harvest' ? '' : ' hidden'}>${cropPick(true)}
+        <label>Quantity<input type="number" min=".01" step=".01" value="15"></label><label>Unit<select><option>Kilograms</option><option>Sacks</option></select></label></div>`;
+    }
+
+    function queue() {
+      if (scenario === 'signin') return `<h2>Sign in</h2><div class="fields"><label>Username<input autocomplete="off"></label><label>Password<input type="password" autocomplete="off"></label>${primary('Use sample account', 'demo-signin')}</div>`;
+      if (scenario === 'expiry') return `<h2>Sync queue</h2>${status('Sign-in required', 'Your unsent work is saved on this device.')}${primary('Sign in as the same account', 'resume')}`;
+      if (scenario === 'blocked') return `<h2>Sync queue</h2>${status('Blocked', 'Farm access was removed. This change is saved and automatic retries are paused.')}`;
+      if (scenario === 'conflict') return `<h2>Sync conflict</h2><dl class="facts"><dt>Record</dt><dd>${role === 'enumerator' ? 'Riverside Farm' : 'Irrigation activity'}</dd><dt>Your edit</dt><dd>${role === 'enumerator' ? '1.25 ha' : '18 August'}</dd><dt>Server version</dt><dd>${role === 'enumerator' ? '1.50 ha' : '19 August'}</dd></dl><div class="actions">${button('Keep server version', 'resume')}${primary('Open latest record', 'latest')}</div>`;
+      if (scenario === 'correction') return `<h2>Observation</h2>${status('Needs Correction', 'Describe which part of the plot has yellowing leaves.')}${role === 'enumerator' ? primary('Edit observation', 'new-observation') : ''}`;
+
+      const current = queued.filter((change) => change.role === role);
+      const pending = current.length
+        ? current.map((change) => status('Pending sync', `${change.kind} · ${change.farm}${change.photo ? ' · Photo attached' : ''}`)).join('')
+        : '<p class="muted">No changes waiting to upload.</p>';
+      const result = phoneStatus ? status(phoneStatus, phoneStatus === 'Needs Correction' ? safeText(correctionNote) : `${safeText(submitted.condition)} · ${submitted.farm}`) : '';
+      return `<h2>Sync queue</h2>${pending}${result}${syncMessage ? `<p role="status">${syncMessage}</p>` : ''}${primary(online ? 'Sync now' : 'Reconnect and sync', 'sync')}`;
+    }
+
+    function renderPhone() {
+      const home = [farmFirst, taskFirst, recordsFirst][variant];
+      if (page === 'home') phone.innerHTML = home();
+      else if (page === 'queue') phone.innerHTML = queue();
+      else if (page === 'browse' || page === 'choose') {
+        phone.innerHTML = `${back()}<h2>${page === 'choose' ? 'Choose a farm' : 'Assigned farms'}</h2><div>${farmRows(page === 'choose' ? 'select-task-farm' : 'farm')}</div>`;
+      } else if (page === 'farm') {
+        const edit = role === 'enumerator' ? button('Edit farm details', 'form', 'data-value="Farm edit"') : '';
+        phone.innerHTML = `${back()}<h2>${farm}</h2>${sectionTabs()}${recordList()}${edit}`;
+      }
+      else if (page === 'form') {
+        const title = {Farm: 'Register farm', 'Farm edit': 'Edit farm details', Crop: 'Crop record', Observation: 'Field observation', Activity: 'Activity log', Harvest: 'Activity log'}[form];
+        phone.innerHTML = `${back()}<h2>${title}</h2>${form === 'Farm' ? '' : `<p class="muted">${farm}</p>`}
+          <form id="fieldForm" class="fields">${formFields()}<button class="primary" type="submit">${online ? 'Save to sync queue' : 'Save offline'}</button></form>`;
+      } else {
+        const current = submitted?.farm === farm && phoneStatus;
+        const title = current ? safeText(submitted.condition) : 'Leaf condition';
+        phone.innerHTML = `${back()}<h2>${title}</h2>${status(current || 'Sample observation', current === 'Needs Correction' ? safeText(correctionNote) : farm)}${current === 'Needs Correction' && role === 'enumerator' ? primary('Edit observation', 'new-observation') : ''}`;
+      }
+      document.querySelector('.phone-nav [data-action="home"]').setAttribute('aria-pressed', String(page === 'home'));
+      document.querySelector('.phone-nav [data-action="queue"]').setAttribute('aria-pressed', String(page === 'queue'));
+      renderConnection();
+    }
+
+    function renderConnection() {
+      const connection = document.querySelector('#connection');
+      connection.textContent = online ? 'Online' : 'Offline';
+      connection.setAttribute('aria-label', online ? 'Simulate losing connectivity' : 'Simulate reconnecting');
+    }
+
+    function renderAdmin() {
+      document.querySelector('#reviewTab').setAttribute('aria-pressed', String(adminTab === 'review'));
+      document.querySelector('#reportTab').setAttribute('aria-pressed', String(adminTab === 'reports'));
+      document.querySelector('#assignTab').setAttribute('aria-pressed', String(adminTab === 'assignments'));
+      if (adminTab === 'assignments') {
+        admin.innerHTML = `<h2>Farm assignments</h2><h3>Riverside Farm</h3><div class="fields">
+          <label>Field enumerator<select><option>Sample enumerator</option></select></label>
+          <label>Farm operator<select id="operatorAssignment"><option${assignedOperator === 'Unassigned' ? ' selected' : ''}>Unassigned</option><option${assignedOperator === 'Sample operator' ? ' selected' : ''}>Sample operator</option></select></label>
+          ${primary('Save assignment', 'save-assignment')}</div>${assignmentSaved ? '<p role="status">Sample assignment saved.</p>' : ''}`;
+        return;
+      }
+      if (adminTab === 'reports') {
+        admin.innerHTML = `<h2>Farm reports</h2><p class="muted">Sample data</p>
+          <dl class="facts"><dt>Registered farms</dt><dd>2</dd><dt>Rice plantings</dt><dd>2</dd><dt>Corn plantings</dt><dd>1</dd></dl>
+          <table class="tables"><caption>Harvest by crop and unit</caption><thead><tr><th scope="col">Crop</th><th scope="col">Quantity</th><th scope="col">Unit</th></tr></thead><tbody><tr><td>Rice</td><td>120</td><td>kg</td></tr><tr><td>Rice</td><td>3</td><td>sacks</td></tr></tbody></table>`;
+        return;
+      }
+      if (!submitted) {
+        admin.innerHTML = '<h2>Observation review</h2><p class="muted">No submitted observations. Save an observation in Flutter and sync it to see it here.</p>';
+        return;
+      }
+      const actions = submitted.status === 'Pending Review'
+        ? `<label class="admin-note">Correction note<textarea id="reviewNote"></textarea></label><div class="actions">${primary('Approve observation', 'approve')}${button('Request correction', 'return')}</div>`
+        : '';
+      admin.innerHTML = `<h2>Observation review</h2>
+        <dl class="facts"><dt>Farm</dt><dd>${submitted.farm}</dd><dt>Condition</dt><dd>${safeText(submitted.condition)}</dd><dt>Status</dt><dd>${submitted.status}</dd></dl>
+        ${submitted.photo ? '<div class="photo">Sample observation photo</div>' : ''}
+        ${submitted.status === 'Needs Correction' ? status('Correction note', safeText(correctionNote)) : ''}${actions}`;
+    }
+
+    function render() {
+      document.querySelector('#layout').value = `${keys[variant]} · ${layouts[variant]}`;
+      document.querySelector('#scenario').value = scenario;
+      renderPhone();
+      renderAdmin();
+    }
+
+    function openForm(kind) {
+      form = kind;
+      photo = false;
+      page = 'form';
+    }
+
+    function selectLayout(direction) {
+      variant = (variant + direction + layouts.length) % layouts.length;
+      page = 'home';
+      const target = new URL(location.href);
+      target.searchParams.set('variant', keys[variant]);
+      try {
+        history.replaceState(null, '', target);
+      } catch {
+        location.search = target.search;
+      }
+      render();
+    }
+
+    document.addEventListener('click', (event) => {
+      const control = event.target.closest('[data-action]');
+      if (!control) return;
+      const {action, value} = control.dataset;
+      if (action === 'previous' || action === 'next') {
+        selectLayout(action === 'next' ? 1 : -1);
+        return;
+      }
+      if (action === 'photo') {
+        photo = !photo;
+        control.textContent = photo ? 'Sample photo attached' : 'Attach sample photo';
+        control.setAttribute('aria-pressed', String(photo));
+        return;
+      }
+      if (action === 'gps') {
+        document.querySelector('#gpsResult').textContent = 'Sample GPS captured · 14.59° N, 120.98° E';
+        return;
+      }
+      if (action === 'home' || action === 'queue' || action === 'browse' || action === 'result') page = action;
+      else if (action === 'farm') { farm = value; page = 'farm'; }
+      else if (action === 'section') section = value;
+      else if (action === 'form') openForm(value);
+      else if (action === 'task') {
+        form = value;
+        if (form === 'Farm') openForm(form);
+        else page = 'choose';
+      } else if (action === 'select-task-farm') { farm = value; openForm(form); }
+      else if (action === 'new-observation') openForm('Observation');
+      else if (action === 'new-activity') openForm('Activity');
+      else if (action === 'new-crop') openForm('Crop');
+      else if (action === 'connection') {
+        online = !online;
+        renderConnection();
+        const submit = document.querySelector('#fieldForm [type="submit"]');
+        if (submit) submit.textContent = online ? 'Save to sync queue' : 'Save offline';
+        if (page === 'queue') renderPhone();
+        return;
+      }
+      else if (action === 'resume') scenario = 'demo';
+      else if (action === 'demo-signin') { online = true; scenario = 'demo'; page = 'home'; }
+      else if (action === 'latest') { scenario = 'demo'; openForm(role === 'enumerator' ? 'Farm edit' : 'Activity'); }
+      else if (action.startsWith('admin-')) adminTab = action.slice('admin-'.length);
+      else if (action === 'save-assignment') {
+        assignedOperator = document.querySelector('#operatorAssignment').value;
+        assignmentSaved = true;
+      }
+      else if (action === 'approve') submitted.status = 'Approved';
+      else if (action === 'return') {
+        const note = document.querySelector('#reviewNote');
+        if (!note.value.trim()) {
+          note.setCustomValidity('Enter a correction note.');
+          note.reportValidity();
+          return;
+        }
+        correctionNote = note.value.trim();
+        submitted.status = 'Needs Correction';
+      } else if (action === 'sync') {
+        online = true;
+        const current = queued.filter((change) => change.role === role);
+        if (current.length) {
+          for (const change of current) {
+            if (change.kind === 'Observation') submitted = {...change, status: 'Pending Review'};
+          }
+          queued = queued.filter((change) => change.role !== role);
+          syncMessage = 'Sync complete. The server acknowledged your saved work.';
+        } else syncMessage = 'Sync complete. Server records are up to date.';
+        if (submitted) phoneStatus = submitted.status;
+      }
+      render();
+    });
+
+    document.addEventListener('change', (event) => {
+      const {id, value} = event.target;
+      if (id === 'role') {
+        role = value;
+        farm = farms()[0];
+        scenario = 'demo';
+        syncMessage = '';
+        page = 'home';
+      } else if (id === 'scenario') {
+        scenario = value;
+        page = scenario === 'demo' ? 'home' : 'queue';
+      } else if (id === 'farmFilter') farm = value;
+      else if (id === 'activityType') {
+        document.querySelector('#harvestFields').hidden = value !== 'Harvest';
+        return;
+      } else return;
+      render();
+    });
+    document.addEventListener('input', (event) => {
+      if (event.target.id === 'reviewNote') event.target.setCustomValidity('');
+    });
+    document.addEventListener('submit', (event) => {
+      if (event.target.id !== 'fieldForm') return;
+      event.preventDefault();
+      const kind = document.querySelector('#activityType')?.value === 'Harvest' ? 'Harvest' : form;
+      const condition = new FormData(event.target).get('condition') || '';
+      queued.push({kind, farm: kind === 'Farm' ? 'New sample farm' : farm, role, photo, condition});
+      syncMessage = '';
+      page = 'queue';
+      scenario = 'demo';
+      render();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.target.closest('input, textarea, select, [contenteditable]')) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      selectLayout(event.key === 'ArrowRight' ? 1 : -1);
+    });
+    render();
+  </script>
+</body>
+</html>
