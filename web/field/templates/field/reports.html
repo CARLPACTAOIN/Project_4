@@ -1,43 +1,344 @@
-{% extends "admin/base_site.html" %}
-
-{% block breadcrumbs %}
-  <div class="breadcrumbs">
-    <a href="{% url 'admin:index' %}">Administration</a> &rsaquo; Farm reports
-  </div>
+{% extends "field/base.html" %}
+{% load farm_format static %}
+{% block title %}Reports · Linang{% endblock %}
+{% block extra_scripts %}
+  <script defer src="{% static 'field/report_print.js' %}"></script>
 {% endblock %}
-
 {% block content %}
-  <p>Registered farms <strong>{{ farm_count }}</strong></p>
-  <section class="module">
-    <table>
-      <caption>Plantings by crop type</caption>
-      <thead><tr><th scope="col">Crop type</th><th scope="col">Plantings</th></tr></thead>
-      <tbody>
-        {% for row in plantings %}
-          <tr><th scope="row">{{ row.crop_type }}</th><td>{{ row.total }}</td></tr>
-        {% empty %}
-          <tr><td colspan="2">No crop records yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<header class="page-head rp-head">
+  <div>
+    <h1>Reports</h1>
+    <p class="rp-scope">
+      {{ farm_count }} registered farm{{ farm_count|pluralize }}{% if total_area %} on {{ total_area|quantity }} ha{% endif %},
+      {{ crop_count }} crop record{{ crop_count|pluralize }}, {{ harvest_entries }} harvest entr{{ harvest_entries|pluralize:"y,ies" }}
+      and {{ observation_total }} observation{{ observation_total|pluralize }}.
+    </p>
+  </div>
+  <div class="page-actions">
+    <p class="rp-asof">As of <time datetime="{{ today|date:'Y-m-d' }}">{{ today|date:'F j, Y' }}</time></p>
+    <a class="button" href="{% url 'reports-csv' %}">Export CSV</a>
+    <button class="button" type="button" data-print><span>Print<span class="wide-only"> or save as PDF</span></span></button>
+  </div>
+</header>
+
+{# Briefing: the four answers management needs first. Each links to the section that explains it. #}
+<section class="rp-brief" aria-label="Briefing">
+  <a class="rp-brief-item" href="#yield-title">
+    <span class="rp-brief-topic">Yield</span>
+    {% if yield_highlight %}
+      <span class="rp-brief-figure">{{ yield_highlight.average|quantity }}<small> kg/ha</small></span>
+      <span class="rp-brief-line">{{ yield_highlight.crop_type }} average{% if yield_highlight.count > 1 %}, {% if yield_highlight.low_farm_count %}<b>{{ yield_highlight.low_farm_count }} farm{{ yield_highlight.low_farm_count|pluralize }} well below</b>{% else %}no farm well below{% endif %}{% endif %}</span>
+    {% else %}
+      <span class="rp-brief-figure is-empty">No yield yet</span>
+      <span class="rp-brief-line">Needs a kg harvest on a farm with a recorded area</span>
+    {% endif %}
+  </a>
+  <a class="rp-brief-item" href="#outlook-title">
+    <span class="rp-brief-topic">Next {{ outlook_days }} days</span>
+    <span class="rp-brief-figure">{{ outlook|length }}<small> harvest{{ outlook|length|pluralize }} due</small></span>
+    <span class="rp-brief-line">{% if next_harvest %}First: {{ next_harvest.farm.name }}, {{ next_harvest.expected_harvest_date|date:'M j' }}{% if outlook_area %}. {{ outlook_area|quantity }} ha in all{% endif %}{% else %}Nothing scheduled in this window{% endif %}</span>
+  </a>
+  <a class="rp-brief-item{% if action_total %} is-alert{% endif %}" href="#action-title">
+    <span class="rp-brief-topic">Follow-ups</span>
+    <span class="rp-brief-figure">{{ action_total }}<small> open</small></span>
+    <span class="rp-brief-line">{% if top_action %}Largest group: {{ top_action.title|lower }}, {{ top_action.count }}{% else %}Nothing waiting on the team{% endif %}</span>
+  </a>
+  <a class="rp-brief-item" href="#quality-title">
+    <span class="rp-brief-topic">Trusted locations</span>
+    <span class="rp-brief-figure">{{ quality.trustworthy|default:0 }}<small> of {{ farm_count }} farms</small></span>
+    <span class="rp-brief-line">GPS fix within {{ gps_accuracy_limit }} m{% if quality.no_coordinates %}, {{ quality.no_coordinates }} without coordinates{% endif %}</span>
+  </a>
+</section>
+
+<h2 class="rp-group">Performance</h2>
+<div class="rp-row">
+  <section class="surface rp-main" aria-labelledby="yield-title">
+    <header class="surface-head">
+      <h3 id="yield-title">Yield by crop</h3>
+      <p>Each dot is one harvested crop cycle, in kg per hectare</p>
+    </header>
+    <div class="surface-body">
+      {% if crop_yields %}
+        <ul class="rp-strips">
+          {% for crop in yield_strips %}
+            <li class="rp-strip">
+              <div class="rp-strip-label">
+                <strong>{{ crop.crop_type }}</strong>
+                {% if crop.count %}
+                  <span>{{ crop.average|quantity }} kg/ha average, {{ crop.count }} cycle{{ crop.count|pluralize }}</span>
+                {% else %}
+                  <span>Harvested in sacks only, {{ crop.harvested_count }} cycle{{ crop.harvested_count|pluralize }}</span>
+                {% endif %}
+              </div>
+              {% if crop.count %}
+                <div class="rp-plot" aria-hidden="true">
+                  {% if crop.cutoff_pos is not None %}<span class="rp-low-zone" style="width:{{ crop.cutoff_pos }}%"></span>{% endif %}
+                  <span class="rp-avg" style="left:{{ crop.average_pos }}%"></span>
+                  {% for cycle in crop.cycles %}
+                    <span class="rp-dot{% if cycle.low %} is-low{% endif %}" style="left:{{ cycle.pos }}%" title="{{ cycle.farm_name }}: {{ cycle.rate|quantity }} kg/ha"></span>
+                  {% endfor %}
+                  <span class="rp-axis"><span>0</span><span>{{ crop.scale_max|quantity }}</span></span>
+                </div>
+                <ul class="visually-hidden">
+                  {% for cycle in crop.cycles %}<li>{{ cycle.farm_name }}: {{ cycle.rate|quantity }} kg/ha{% if cycle.low %}, at least {{ low_yield_percent|quantity }}% below average{% endif %}</li>{% endfor %}
+                </ul>
+              {% else %}
+                <p class="rp-plot-empty">No kg/ha without a kilogram harvest</p>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+        <p class="rp-key" aria-hidden="true">
+          <span><i class="rp-dot"></i> Crop cycle</span>
+          <span><i class="rp-dot is-low"></i> At least {{ low_yield_percent|quantity }}% below average</span>
+          <span><i class="rp-avg-key"></i> Crop average</span>
+          <span><i class="rp-zone-key"></i> Low-yield zone</span>
+        </p>
+        {% if low_yields %}
+          <h4 class="rp-sub">Below their crop average</h4>
+          <ul class="rp-flags" data-limit="4">
+            {% for row in low_yields %}
+              <li>
+                <a href="{% url 'admin:field_farm_change' row.farm_id %}">{{ row.farm_name }}</a>
+                <span>{{ row.crop_type }}, {{ row.rate|quantity }} kg/ha</span>
+                {% if row.below_average is not None %}<b>{{ row.below_average|quantity }}% below</b>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        <p class="rp-note">Yield assumes the crop covers the whole farm area. Crops need two measured cycles before farms are compared.</p>
+      {% else %}
+        <div class="empty"><strong>No harvests recorded</strong><p>Yield appears after farm operators log a harvest in kilograms.</p></div>
+      {% endif %}
+    </div>
   </section>
-  <section class="module">
-    <table>
-      <caption>Harvest totals by crop type and unit</caption>
-      <thead>
-        <tr><th scope="col">Crop type</th><th scope="col">Unit</th><th scope="col">Quantity</th></tr>
-      </thead>
-      <tbody>
-        {% for row in harvests %}
-          <tr>
-            <th scope="row">{{ row.crop_record__crop_type }}</th>
-            <td>{% if row.unit == "kg" %}Kilograms{% else %}Sacks{% endif %}</td>
-            <td>{{ row.total|floatformat:"-3" }}</td>
+
+  <section class="surface rp-side" data-collapse aria-labelledby="harvest-title">
+    <header class="surface-head">
+      <h3 id="harvest-title">Harvested to date</h3>
+      <a href="{% url 'admin:field_fieldactivity_changelist' %}?activity_type__exact=harvest">Harvest entries</a>
+    </header>
+    <div class="surface-body">
+      {% for chart in harvest_charts %}
+        <h4 class="rp-sub">In {{ chart.label|lower }}</h4>
+        <ul class="rp-bars">
+          {% for row in chart.rows %}
+            <li>
+              <span class="rp-bar-text"><span>{{ row.crop_record__crop_type }}</span><b>{{ row.total|quantity }} {{ row.unit }}</b></span>
+              <span class="rp-bar" aria-hidden="true"><span style="width:{{ row.share }}%"></span></span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% empty %}
+        <div class="empty"><strong>No harvests recorded</strong><p>Totals appear after farm operators log a harvest.</p></div>
+      {% endfor %}
+      {% if harvest_charts|length > 1 %}<p class="rp-note">Sacks are not converted to kilograms.</p>{% endif %}
+    </div>
+  </section>
+</div>
+
+<h2 class="rp-group">Harvest outlook</h2>
+<div class="rp-row">
+  <section class="surface rp-main" aria-labelledby="outlook-title">
+    <header class="surface-head">
+      <h3 id="outlook-title">Due in the next {{ outlook_days }} days</h3>
+      <a href="{% url 'admin:field_croprecord_changelist' %}">Crop records</a>
+    </header>
+    {% if outlook %}
+      <ol class="rp-due" data-limit="5">
+        {% for crop in outlook %}
+          <li>
+            <time class="rp-date" datetime="{{ crop.expected_harvest_date|date:'Y-m-d' }}"><b>{{ crop.expected_harvest_date|date:'j' }}</b>{{ crop.expected_harvest_date|date:'M' }}</time>
+            <div class="rp-due-main">
+              <a href="{% url 'admin:field_farm_change' crop.farm_id %}">{{ crop.farm.name }}</a>
+              <span>{{ crop.crop_type }}{% if crop.variety %}, {{ crop.variety }}{% endif %}{% if crop.farm.area %}, {{ crop.farm.area|quantity }} ha{% endif %}. {% if crop.farm.operator %}{{ crop.farm.operator.get_full_name|default:crop.farm.operator.get_username }}{% else %}No operator assigned{% endif %}</span>
+            </div>
+            <span class="rp-when{% if crop.days_away <= 7 %} is-soon{% endif %}">{% if crop.days_away == 0 %}Today{% elif crop.days_away == 1 %}Tomorrow{% else %}In {{ crop.days_away }} days{% endif %}</span>
+          </li>
+        {% endfor %}
+      </ol>
+      {% if outlook_missing_area %}<p class="rp-note rp-pad">{{ outlook_missing_area }} of these farm{{ outlook_missing_area|pluralize }} {{ outlook_missing_area|pluralize:"has,have" }} no recorded area.</p>{% endif %}
+    {% else %}
+      <div class="surface-body"><div class="empty"><strong>No harvests due</strong><p>No crop cycle is expected in the next {{ outlook_days }} days.</p></div></div>
+    {% endif %}
+  </section>
+
+  <section class="surface rp-side" data-collapse aria-labelledby="calendar-title">
+    <header class="surface-head">
+      <h3 id="calendar-title">Next six months</h3>
+      <p>Crop cycles due each month</p>
+    </header>
+    <div class="surface-body">
+      {% if calendar_total %}
+        <ol class="columns" aria-label="Crop cycles expected to be harvested, by month">
+          {% for month in calendar %}
+            <li class="{% if not month.total %}is-zero{% endif %}" title="{{ month.month|date:'F Y' }}: {{ month.total }} expected">
+              <span class="col-value">{{ month.total }}<span class="visually-hidden"> expected in {{ month.month|date:'F Y' }}</span></span>
+              <span class="col-fill" style="height:{{ month.share }}%" aria-hidden="true"></span>
+            </li>
+          {% endfor %}
+        </ol>
+        <ol class="column-labels" aria-hidden="true">{% for month in calendar %}<li>{{ month.month|date:'M' }}</li>{% endfor %}</ol>
+      {% else %}
+        <div class="empty"><strong>No harvest dates in the next six months</strong></div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<h2 class="rp-group">Attention</h2>
+<div class="rp-row">
+  <section class="surface rp-main rp-attention" aria-labelledby="action-title">
+    <header class="surface-head">
+      <h3 id="action-title">Follow-ups</h3>
+      <p>{% if action_total %}{{ action_total }} open item{{ action_total|pluralize }}{% else %}Nothing open{% endif %}</p>
+    </header>
+    <div class="rp-actions">
+      {% for group in action_groups %}
+        <section class="rp-action{% if group.count %} has-items{% endif %}" aria-labelledby="action-group-{{ forloop.counter }}">
+          <h4 id="action-group-{{ forloop.counter }}"><span class="rp-count">{{ group.count }}</span> {{ group.title }}</h4>
+          <p class="rp-rule">
+            {% if group.kind == 'visit' %}No observation in {{ visit_due_days }} days, or never observed
+            {% elif group.kind == 'harvest' %}Harvest date passed with no harvest logged
+            {% elif group.kind == 'waiting' %}Pending review for more than {{ review_wait_days }} days
+            {% else %}Sent back to the field team{% endif %}
+          </p>
+          {% if group.rows %}
+            <ul>
+              {% for row in group.rows %}
+                <li>
+                  {% if group.kind == 'visit' %}
+                    <a href="{% url 'admin:field_farm_change' row.pk %}">{{ row.name }}</a>
+                    <small>{% if row.last_observed %}Last seen {{ row.last_observed|date:'M j' }}{% else %}Never observed{% endif %}</small>
+                  {% elif group.kind == 'harvest' %}
+                    <a href="{% url 'admin:field_croprecord_change' row.pk %}">{{ row.farm.name }}</a>
+                    <small>{{ row.crop_type }}, due {{ row.expected_harvest_date|date:'M j' }}</small>
+                  {% else %}
+                    <a href="{% url 'review' %}?status={{ row.review_status }}&amp;open={{ row.pk }}">{{ row.farm.name }}</a>
+                    <small>{{ row.condition }}, {{ row.observed_on|date:'M j' }}</small>
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+            {% if group.more %}<a class="rp-more" href="{{ group.url }}">See all {{ group.count }}<span class="visually-hidden"> {{ group.title|lower }}</span></a>{% endif %}
+          {% else %}
+            <p class="rp-clear">{{ group.empty }}</p>
+          {% endif %}
+        </section>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="surface rp-side" data-collapse aria-labelledby="quality-title">
+    <header class="surface-head">
+      <h3 id="quality-title">Data quality</h3>
+      <p>Records to check</p>
+    </header>
+    <div class="surface-body">
+      {% if farm_count %}
+        <ul class="rp-checks">
+          {% with total=farm_count %}
+            <li><span>Farms without coordinates</span><b>{{ quality.no_coordinates }}</b><span class="rp-meter" aria-hidden="true"><span style="width:{% widthratio quality.no_coordinates total 100 %}%"></span></span></li>
+            <li><span>GPS accuracy worse than {{ gps_accuracy_limit }} m</span><b>{{ quality.low_accuracy }}</b><span class="rp-meter" aria-hidden="true"><span style="width:{% widthratio quality.low_accuracy total 100 %}%"></span></span></li>
+            <li><span>Farms with no area</span><b>{{ quality.no_area }}</b><span class="rp-meter" aria-hidden="true"><span style="width:{% widthratio quality.no_area total 100 %}%"></span></span></li>
+            <li><span>Farms with no operator</span><b>{{ quality.no_operator }}</b><span class="rp-meter" aria-hidden="true"><span style="width:{% widthratio quality.no_operator total 100 %}%"></span></span></li>
+          {% endwith %}
+          <li><span>Crop records never observed</span><b>{{ quality.no_observations }}</b><span class="rp-meter" aria-hidden="true"><span style="width:{% widthratio quality.no_observations crop_count|default:1 100 %}%"></span></span></li>
+        </ul>
+        <p class="rp-note">Bars show the share of all farms, or of all crop records for the last row.</p>
+      {% else %}
+        <div class="empty"><strong>No farms yet</strong><p>Checks start once farms are registered.</p></div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<h2 class="rp-group">Details</h2>
+<div class="rp-trio">
+  <section class="surface" data-collapse aria-labelledby="plantings-title">
+    <header class="surface-head">
+      <h3 id="plantings-title">Plantings by crop</h3>
+    </header>
+    <div class="surface-body">
+      {% if planting_chart %}
+        <ul class="rp-bars">
+          {% for row in planting_chart %}
+            <li>
+              <span class="rp-bar-text"><span>{{ row.crop_type }}</span><b>{{ row.total }}</b></span>
+              <span class="rp-bar" aria-hidden="true"><span style="width:{{ row.share }}%"></span></span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="empty"><strong>No plantings recorded</strong><p><a href="{% url 'admin:field_croprecord_add' %}">Add a crop record</a> to include it here.</p></div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="surface" data-collapse aria-labelledby="activity-title">
+    <header class="surface-head">
+      <h3 id="activity-title">Field work</h3>
+      <p>Last {{ activity_window }} days</p>
+    </header>
+    <div class="surface-body">
+      {% if activity_total %}
+        <ul class="rp-bars">
+          {% for row in activity_chart %}
+            <li class="{% if not row.total %}is-zero{% endif %}">
+              <span class="rp-bar-text"><span>{{ row.label }}</span><b>{{ row.total }}</b></span>
+              <span class="rp-bar" aria-hidden="true"><span style="width:{{ row.share }}%"></span></span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <div class="empty"><strong>No recent field work recorded</strong></div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="surface" data-collapse aria-labelledby="review-title">
+    <header class="surface-head">
+      <h3 id="review-title">Observation review</h3>
+      <a href="{% url 'review' %}">Review queue</a>
+    </header>
+    <div class="surface-body">
+      {% if observation_total %}
+        <div class="split" aria-hidden="true">{% for row in review_split %}{% if row.total %}<span class="s-{{ row.status }}" style="flex-grow:{{ row.total }}" title="{{ row.label }}: {{ row.total }}"></span>{% endif %}{% endfor %}</div>
+        <ul class="rp-legend">
+          {% for row in review_split %}<li><i class="s-{{ row.status }}" aria-hidden="true"></i>{{ row.label }}<b>{{ row.total }}</b></li>{% endfor %}
+        </ul>
+      {% else %}
+        <div class="empty"><strong>No observations yet</strong><p>Enumerators' observations appear here once they sync.</p></div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="surface" data-collapse aria-labelledby="farms-title">
+  <header class="surface-head">
+    <h3 id="farms-title">By farm</h3>
+    <p>Yield is the latest harvested cycle. Field work covers the last {{ activity_window }} days.</p>
+  </header>
+  <div class="table-wrap" tabindex="0" role="region" aria-labelledby="farms-title">
+    <table class="data-table rp-table" role="table">
+      <thead role="rowgroup"><tr role="row"><th scope="col">Farm</th><th scope="col">Operator</th><th scope="col" class="num">Area</th><th scope="col" class="num">Yield (kg/ha)</th><th scope="col" class="num">Harvested</th><th scope="col" class="num">Growing</th><th scope="col" class="num">Field work</th><th scope="col">Last activity</th></tr></thead>
+      <tbody role="rowgroup" data-limit="10">
+        {% for farm in farms %}
+          <tr role="row">
+            <th scope="row" role="rowheader"><a href="{% url 'admin:field_farm_change' farm.pk %}">{{ farm.name }}</a></th>
+            <td role="cell" data-label="Operator">{% if farm.operator %}{{ farm.operator.get_full_name|default:farm.operator.get_username }}{% else %}<span class="quiet">Not assigned</span>{% endif %}</td>
+            <td role="cell" data-label="Area" class="num">{% if farm.area is not None %}{{ farm.area|quantity }} ha{% else %}<span class="quiet">—</span>{% endif %}</td>
+            <td role="cell" data-label="Yield (kg/ha)" class="num">{% if farm.yield_kg_ha is not None %}<b>{{ farm.yield_kg_ha|quantity }}</b>{% else %}<span class="quiet">—</span>{% endif %}</td>
+            <td role="cell" data-label="Harvested" class="num">{% if farm.harvest_kg %}{{ farm.harvest_kg|quantity }} kg{% endif %}{% if farm.harvest_kg and farm.harvest_sacks %}<br>{% endif %}{% if farm.harvest_sacks %}{{ farm.harvest_sacks|quantity }} sacks{% endif %}{% if not farm.harvest_kg and not farm.harvest_sacks %}<span class="quiet">—</span>{% endif %}</td>
+            <td role="cell" data-label="Growing" class="num">{{ farm.growing }}</td>
+            <td role="cell" data-label="Field work" class="num">{{ farm.recent }}</td>
+            <td role="cell" data-label="Last activity">{% if farm.last_activity %}<time datetime="{{ farm.last_activity|date:'Y-m-d' }}">{{ farm.last_activity|date:'M j, Y' }}</time>{% else %}<span class="quiet">—</span>{% endif %}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="3">No harvests yet.</td></tr>
+          <tr class="is-empty" role="row"><td role="cell" colspan="8">No farms registered yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>
-  </section>
+  </div>
+</section>
 {% endblock %}

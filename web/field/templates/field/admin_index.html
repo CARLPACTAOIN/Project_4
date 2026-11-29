@@ -1,8 +1,0 @@
-{% extends "admin/index.html" %}
-
-{% block content %}
-  {% if request.user.is_superuser %}
-    <p><a href="{% url 'review' %}">Observation review</a> · <a href="{% url 'reports' %}">Farm reports</a></p>
-  {% endif %}
-  {{ block.super }}
-{% endblock %}

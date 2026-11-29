@@ -5,7 +5,7 @@ from django.contrib.auth.models import Group
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import CropRecord, Farm
+from .models import CropRecord, Farm, FieldActivity
 
 
 class ActivityWorkflow(TestCase):
@@ -81,7 +81,7 @@ class ActivityWorkflow(TestCase):
         self.client.force_login(self.admin)
         report = self.client.get("/reports/")
         self.assertEqual(report.status_code, 200)
-        self.assertContains(report, "Registered farms")
+        self.assertContains(report, "registered farm")
         self.assertEqual(report.context["farm_count"], 2)
         self.assertEqual(
             list(report.context["plantings"].values_list("crop_type", "total")),
@@ -92,6 +92,12 @@ class ActivityWorkflow(TestCase):
              for row in report.context["harvests"]],
             [("Rice", "kg", "12.5"), ("Rice", "sacks", "3")],
         )
+        # Quantities render without padded decimals ("12.500 kg" reads like twelve thousand).
+        self.assertContains(report, "12.5 kg")
+        self.assertContains(report, "3 sacks")
+        self.assertNotContains(report, "12.500")
+        overview = self.client.get("/")
+        self.assertEqual(overview.context["activity_count"], FieldActivity.objects.count())
 
     def test_validation_permissions_conflicts_and_deletion(self):
         other_crop = self.plant(self.other_farm, "Corn")

@@ -1,0 +1,20 @@
+{% load i18n farm_nav %}
+{# Django's result table, plus a column label on every cell and explicit roles for the phone row layout. #}
+{% if results %}
+<div class="results">
+<table id="result_list" role="table">
+<thead role="rowgroup">
+<tr role="row">
+{% for header in result_headers %}
+<th scope="col" role="columnheader"{% if header.sortable and header.sort_priority > 0 %} aria-sort="{{ header.ascending|yesno:'ascending,descending' }}"{% endif %}{{ header.class_attrib }}>
+  <div class="text">{% if header.sortable %}<a href="{{ header.url_primary }}">{{ header.text|capfirst }}</a>{% else %}<span>{{ header.text|capfirst }}</span>{% endif %}</div>
+</th>{% endfor %}
+</tr>
+</thead>
+<tbody role="rowgroup">
+{% for result in results %}<tr role="row">{% labelled_row result result_headers %}</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}

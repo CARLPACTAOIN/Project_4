@@ -19,6 +19,7 @@ class Farm(models.Model):
     area = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    location_accuracy = models.DecimalField(max_digits=7, decimal_places=1, null=True, blank=True)
 
     def __str__(self):
         return self.name

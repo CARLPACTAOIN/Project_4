@@ -1,0 +1,425 @@
+html[data-theme="light"], html[data-theme="auto"], html[data-theme="dark"], :root {
+  color-scheme: light;
+  --body-bg: #f5f6f0;
+  --body-fg: #18231e;
+  --body-quiet-color: #5a665f;
+  --body-medium-color: #5a665f;
+  --body-loud-color: #163c2d;
+  --darkened-bg: #e9ede3;
+  --selected-bg: #f8e8bf;
+  --selected-row: #f8e8bf;
+  --hairline-color: #d8ded6;
+  --border-color: #9ca89f;
+  --link-fg: #24523f;
+  --link-hover-color: #163c2d;
+  --link-selected-fg: #163c2d;
+  --farm-paper: #f5f6f0;
+  --farm-paper-deep: #e9ede3;
+  --farm-surface: #fcfdf9;
+  --farm-forest: #163c2d;
+  --farm-forest-soft: #24523f;
+  --farm-forest-tint: #dfe9e1;
+  --farm-harvest: #e7ad35;
+  --farm-harvest-soft: #f8e8bf;
+  --farm-focus: #9b6500;
+  --farm-shadow: 0 1px 2px rgb(22 60 45 / .08);
+}
+html:root {
+  --primary: #24523f;
+  --secondary: #163c2d;
+  --accent: #e7ad35;
+  --primary-fg: #f5f6f0;
+  --header-color: #e7ad35;
+  --header-branding-color: #f7f7f2;
+  --header-link-color: #f5f6f0;
+  --header-bg: #163c2d;
+  --breadcrumbs-fg: #5a665f;
+  --breadcrumbs-link-fg: #24523f;
+  --breadcrumbs-bg: #f5f6f0;
+  --button-bg: #24523f;
+  --button-hover-bg: #163c2d;
+  --default-button-bg: #e7ad35;
+  --default-button-hover-bg: #f0ba49;
+}
+
+body { background: var(--farm-paper); font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; font-size: .9375rem; line-height: 1.55; }
+.farm-admin, .farm-admin * { box-sizing: border-box; }
+.farm-admin ::selection { background: var(--farm-harvest-soft); color: var(--body-fg); }
+.farm-admin :focus-visible { outline: 3px solid var(--farm-focus); outline-offset: 3px; }
+.farm-admin a { text-underline-offset: .2em; }
+.farm-admin button, .farm-admin a { touch-action: manipulation; }
+
+/* Shared application shell */
+.farm-admin:not(.popup) #container {
+  height: auto;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+}
+.farm-admin:not(.popup) .sidebar { grid-column: 1; grid-row: 1 / 4; }
+.farm-admin:not(.popup) #container > nav {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  background: var(--farm-paper);
+}
+.farm-admin:not(.popup) .main {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  display: block;
+  background: var(--farm-paper);
+}
+.farm-admin:not(.popup) #footer { grid-column: 2; grid-row: 3; }
+
+/* Utilities Django's admin markup and JS rely on (this shell deliberately skips admin/css/base.css). */
+.farm-admin .hidden { display: none !important; }
+.farm-admin .visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+.farm-admin .breadcrumbs { width: min(100%, var(--app-content)); min-height: 0; margin: 0 auto; padding: var(--space-6) var(--app-gutter) 0; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; list-style: none; color: var(--body-quiet-color); background: transparent; font-size: .875rem; }
+.farm-admin .breadcrumbs li { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
+.farm-admin .breadcrumbs li + li::before { content: "›"; color: var(--border-color); }
+.farm-admin .breadcrumbs a { display: inline-flex; align-items: center; min-height: 24px; color: var(--link-fg); font-weight: 650; }
+.farm-admin .breadcrumbs li[aria-current] { color: var(--body-quiet-color); }
+.farm-admin .content { min-width: 0; padding: 0; }
+/* #content is a generic id that injected third-party CSS (e.g. a browser extension's error page) can target,
+   so declare the text styles here rather than inheriting them. */
+.farm-admin #content { float: none; box-sizing: border-box; width: min(100%, var(--app-content)); min-width: 0; margin: 0 auto; color: var(--body-fg); font-family: inherit; font-size: inherit; font-weight: 400; vertical-align: baseline; padding: var(--space-6) var(--app-gutter) var(--space-8); }
+.farm-admin #container > nav + .main #content { padding-top: var(--space-2); }
+.farm-admin #content > .titles-and-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: var(--space-4) var(--space-6); margin-bottom: var(--space-6); }
+.farm-admin .titles { flex: 1 1 auto; min-width: 0; }
+.farm-admin .titles > h2 { margin: .35rem 0 0; font-size: 1.25rem; }
+.farm-admin h1, .farm-admin #content h1 { width: auto; margin: 0; font-family: var(--font-display); color: var(--body-loud-color); font-size: clamp(1.75rem, 2.6vw, 2.25rem); font-weight: 600; letter-spacing: -.025em; line-height: 1.12; text-wrap: balance; }
+.farm-admin h2, .farm-admin h3 { color: var(--body-loud-color); text-wrap: balance; }
+
+/* Record lists (Django 6 markup: #changelist > .changelist-form-container > div) */
+.farm-admin .page-intro { max-width: 68ch; margin: var(--space-2) 0 0; color: var(--body-quiet-color); }
+.farm-admin #changelist.module { overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.farm-admin #changelist .changelist-form-container > div { overflow: hidden; border: 1px solid var(--hairline-color); border-radius: var(--radius-md); background: #fff; }
+.farm-admin .record-toolbar { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; justify-content: space-between; padding: .75rem var(--space-5); border-bottom: 1px solid var(--hairline-color); }
+.farm-admin .record-toolbar #toolbar { flex: 1 1 22rem; margin: 0; padding: 0; border: 0; background: transparent; }
+.farm-admin #changelist-search > div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.farm-admin #changelist-search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.farm-admin #changelist #searchbar { flex: 1 1 14rem; width: auto; max-width: 28rem; margin: 0; padding-left: 2.4rem; background: var(--farm-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235a665f' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E") no-repeat .8rem center / 1.1rem; }
+.farm-admin #changelist-search .quiet { margin: 0; color: var(--body-quiet-color); font-size: .85rem; }
+.farm-admin #changelist-search .quiet a { color: var(--link-fg); }
+.farm-admin #changelist-search .help { flex-basis: 100%; margin: .35rem 0 0; font-size: .8rem; }
+.farm-admin #changelist-search br.clear { display: none; }
+.farm-admin .record-toolbar .filters { gap: .4rem; }
+.farm-admin .record-toolbar .filters a { min-height: 40px; padding: .4rem .8rem; color: var(--body-fg); font-size: .875rem; font-weight: 600; }
+.farm-admin .record-toolbar .filters a[aria-current="page"] { color: #fff; }
+.farm-admin .record-options { display: contents; }
+.farm-admin .record-toolbar :is(.options-toggle, .sort-options) { display: none; }
+.farm-admin #changelist .results { overflow-x: auto; }
+.farm-admin #result_list { width: 100%; margin: 0; border-collapse: collapse; }
+.farm-admin #result_list :is(td, th) { padding: .75rem 1rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--hairline-color); font-size: .925rem; }
+.farm-admin #result_list thead th { padding-block: .6rem; color: var(--body-quiet-color); background: var(--farm-paper); font-size: .75rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
+.farm-admin #result_list thead th :is(a, span) { color: inherit; text-decoration: none; }
+.farm-admin #result_list thead th a:hover { color: var(--body-loud-color); text-decoration: underline; }
+/* Sorting: click a header; the sorted column shows one arrow instead of Django's sort widgets. */
+.farm-admin #result_list thead .sortoptions { display: none; }
+.farm-admin #result_list thead th.sorted.ascending .text a::after { content: " ↑"; }
+.farm-admin #result_list thead th.sorted.descending .text a::after { content: " ↓"; }
+.farm-admin #result_list thead th.sorted { color: var(--body-loud-color); }
+.farm-admin #result_list tbody tr:last-child :is(td, th) { border-bottom: 0; }
+.farm-admin #result_list tbody tr:hover { background: var(--farm-paper); }
+.farm-admin #result_list :is(td, th):first-child { padding-left: var(--space-5); }
+.farm-admin #result_list :is(td, th):last-child { padding-right: var(--space-5); }
+.farm-admin #result_list td .status { vertical-align: 1px; }
+.farm-admin #result_list tbody th a { color: var(--body-loud-color); font-weight: 700; text-decoration: none; }
+.farm-admin #result_list tbody th a:hover { text-decoration: underline; }
+.farm-admin #result_list :is(.field-area_display, .field-crop_count, .field-harvest_amount) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.farm-admin #result_list img[src*="icon-"] { width: 1rem; height: 1rem; vertical-align: -.15em; }
+.farm-admin #changelist .changelist-footer { padding: .5rem var(--space-5); border-top: 1px solid var(--hairline-color); }
+.farm-admin #changelist .paginator { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: 0; padding: 0; border: 0; background: transparent; color: var(--body-quiet-color); font-size: .85rem; }
+.farm-admin #changelist .paginator :is(a, .this-page) { display: inline-grid; place-items: center; min-width: 40px; min-height: 40px; padding: 0 .5rem; border-radius: 8px; color: var(--link-fg); text-decoration: none; }
+.farm-admin #changelist .paginator a:hover { background: var(--farm-forest-tint); }
+.farm-admin #changelist .paginator .this-page { color: #fff; background: var(--farm-forest); font-weight: 700; }
+.farm-admin .record-empty { padding: 3rem 1.5rem; text-align: center; }
+.farm-admin .record-empty h2 { margin: 0; font-size: 1.15rem; }
+.farm-admin .record-empty p { margin: .4rem 0 0; color: var(--body-quiet-color); }
+.farm-admin .record-empty a { color: var(--link-fg); }
+
+/* Record screens (add and change forms)
+   Header: breadcrumb, title, then a summary strip of facts the form doesn't show.
+   Body: the form beside a rail of related records; delete sits apart, under the form. */
+.farm-admin.record-screen #content > .titles-and-tools { margin-bottom: var(--space-5); }
+.farm-admin .record-facts, .farm-admin .record-layout.has-rail { max-width: 70rem; }
+.farm-admin .record-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); margin: 0 0 var(--space-6); overflow: hidden; border: 1px solid var(--hairline-color); border-radius: var(--radius-md); background: #fff; }
+.farm-admin .record-fact { display: grid; align-content: start; gap: .125rem; min-width: 0; padding: var(--space-3) var(--space-5) var(--space-4); box-shadow: -1px 0 0 var(--hairline-color), 0 -1px 0 var(--hairline-color); }
+.farm-admin .record-fact dt { color: var(--body-quiet-color); font-size: var(--text-sm); font-weight: 600; }
+.farm-admin .record-fact dd { margin: 0; }
+.farm-admin .record-fact-value { color: var(--farm-forest); font-family: var(--font-display); font-size: var(--text-xl); font-weight: 600; letter-spacing: -.02em; line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.farm-admin .record-fact-value a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-color); text-decoration-thickness: 1px; }
+.farm-admin .record-fact-value a:hover { color: var(--farm-forest-soft); text-decoration-color: currentColor; }
+.farm-admin .record-fact-note { display: flex; align-items: center; gap: .375rem; color: var(--body-quiet-color); font-size: var(--text-sm); }
+.farm-admin .record-fact.is-warn .record-fact-note { color: var(--color-warning, #8a5a00); font-weight: 650; }
+.farm-admin .record-fact-note svg { flex: 0 0 auto; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.farm-admin .record-layout { display: grid; grid-template-columns: minmax(0, 46rem); grid-template-areas: "main" "danger"; gap: var(--space-5) var(--space-6); align-items: start; }
+.farm-admin .record-layout.has-rail { grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem); grid-template-rows: auto 1fr; grid-template-areas: "main rail" "danger rail"; }
+.farm-admin .record-main { grid-area: main; min-width: 0; }
+.farm-admin .record-rail { grid-area: rail; display: grid; gap: var(--space-5); min-width: 0; }
+.farm-admin .record-danger { grid-area: danger; }
+
+/* The form: one surface, sections stacked with their heading and note above the fields. */
+.farm-admin #content-main > form > div { overflow: clip; border: 1px solid var(--hairline-color); border-radius: var(--radius-md); background: #fff; }
+.farm-admin fieldset.module { display: block; min-width: 0; margin: 0; padding: var(--space-5) var(--space-6) var(--space-6); border: 0; border-top: 1px solid var(--hairline-color); border-radius: 0; background: transparent; box-shadow: none; }
+.farm-admin #content-main > form > div > fieldset.module:first-of-type { border-top: 0; }
+.farm-admin fieldset.module > .fieldset-heading, .farm-admin fieldset.module > h2 { margin: 0; padding: 0; border: 0; color: var(--body-loud-color); background: none; font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; letter-spacing: -.015em; line-height: 1.3; text-transform: none; }
+.farm-admin fieldset.module > .description { max-width: 62ch; margin: var(--space-1) 0 0; padding: 0; color: var(--body-quiet-color); font-size: var(--text-sm); line-height: 1.5; }
+.farm-admin .form-row { margin: var(--space-4) 0 0; padding: 0; border: 0; overflow: visible; }
+.farm-admin .form-row.form-multiline { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); }
+.farm-admin .form-row .flex-container { display: flex; flex-direction: column; align-items: stretch; gap: .375rem; min-width: 0; margin: 0; padding: 0; border: 0; float: none; }
+.farm-admin .form-row.form-multiline > .fieldBox { flex: 1 1 13rem; width: auto; }
+/* Short values sit beside the field they qualify instead of taking a full column. */
+.farm-admin .form-row.form-multiline > :is(.field-area, .field-unit) { flex: 0 1 11rem; }
+.farm-admin .form-row.form-multiline > :is(.field-name, .field-crop_record) { flex-grow: 3; }
+.farm-admin .form-row:not(.form-multiline) .flex-container { max-width: 30rem; }
+.farm-admin .form-row.field-location_accuracy:not(.form-multiline) .flex-container { max-width: 30rem; }
+.farm-admin #id_location_accuracy { max-width: 14rem; }
+.farm-admin .form-row .flex-container > .help { order: 1; }
+.farm-admin .form-row .flex-container > :is(.errorlist) { order: 2; }
+.farm-admin .aligned label, .farm-admin .form-row label { float: none; width: auto; min-width: 0; margin: 0; padding: 0; color: var(--body-fg); font-size: var(--text-sm); font-weight: 650; line-height: 1.4; }
+.farm-admin .aligned label.required::after, .farm-admin label.required::after { content: ""; }
+.farm-admin .aligned label:not(.required, .vCheckboxLabel)::after { content: " (optional)"; color: var(--body-quiet-color); font-weight: 400; }
+.farm-admin .form-row .help, .farm-admin .aligned .form-row div.help, .farm-admin p.help, .farm-admin div.help { margin: 0; padding: 0; color: var(--body-quiet-color); font-size: .8125rem; line-height: 1.45; }
+.farm-admin .form-row .help:empty { display: none; }
+.farm-admin .form-row :is(input:not([type=checkbox], [type=radio], [type=hidden], [type=submit]), select, textarea) { width: 100%; max-width: none; margin: 0; }
+.farm-admin .flex-container:has(.readonly) label::after { content: none; }
+.farm-admin .form-row .readonly { margin: 0; padding: .55rem 0; color: var(--body-fg); font-weight: 600; }
+.farm-admin .form-row .checkbox-row { gap: .25rem; }
+.farm-admin .form-row .checkbox-row .checkbox { display: flex; align-items: center; gap: .65rem; min-height: 44px; }
+.farm-admin .form-row .checkbox-row label { font-size: var(--text-md); }
+.farm-admin fieldset.module > .form-row > .button { margin-top: 0; }
+.farm-admin :is(input[type=text], input[type=search], input[type=password], input[type=email], input[type=number], input[type=url], input[type=date], select, textarea) { min-height: 46px; padding: .6rem .75rem; color: var(--body-fg); background-color: var(--farm-surface); border: 1px solid var(--border-color); border-radius: 10px; font: inherit; }
+.farm-admin .form-row :is(input, select, textarea) { font-size: var(--text-md); }
+.farm-admin :is(input, select, textarea):hover:not(:focus, [readonly]) { border-color: var(--farm-forest-soft); }
+.farm-admin input[type=number] { font-variant-numeric: tabular-nums; }
+.farm-admin textarea { min-height: 8rem; resize: vertical; }
+.farm-admin :is(input, select, textarea):focus { border-color: var(--farm-forest); box-shadow: 0 0 0 3px color-mix(in srgb, var(--farm-forest) 12%, transparent); outline: 0; }
+.farm-admin input[type=checkbox] { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--farm-forest); }
+.farm-admin .datetimeshortcuts { display: inline-flex; gap: .5rem; align-items: center; margin: 0; font-size: .8125rem; }
+.farm-admin .datetimeshortcuts a { color: var(--link-fg); font-weight: 650; }
+.farm-admin .related-widget-wrapper { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; width: 100%; }
+.farm-admin .related-widget-wrapper select { flex: 1 1 auto; }
+.farm-admin .related-widget-wrapper-link { display: none; }
+.farm-admin .errornote, .farm-admin .errorlist { color: #8a2424; }
+.farm-admin .errornote { margin: 0 0 var(--space-4); padding: .8rem 1rem; border: 1px solid #e3b4ae; border-left: 4px solid #9f2f2f; border-radius: 10px; background: #fbefed; font-weight: 600; }
+.farm-admin #content-main > form > div > .errornote { margin: 0; border-width: 0 0 1px 4px; border-radius: 0; padding-inline: calc(var(--space-6) - 4px) var(--space-6); }
+.farm-admin ul.errorlist { margin: 0; padding: 0; list-style: none; font-size: .8125rem; font-weight: 650; }
+.farm-admin .errors :is(input, select, textarea) { border-color: #b84a4a; background-color: #fffafa; }
+
+/* Save bar: pinned to the bottom of the viewport while the form is longer than the screen. */
+.farm-admin .submit-row { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin: 0; padding: var(--space-3) var(--space-6); border: 0; border-top: 1px solid var(--hairline-color); border-radius: 0; background: color-mix(in srgb, #fff 94%, transparent); backdrop-filter: blur(6px); }
+.farm-admin .submit-row .cancel-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 .5rem; font-weight: 650; }
+/* Django's own password screens use submit inputs and a bare intro paragraph. */
+.farm-admin .submit-row input[type=submit] { color: var(--farm-forest); background: var(--farm-surface); border: 1px solid var(--hairline-color); }
+.farm-admin .submit-row input[type=submit].default { background: var(--farm-harvest); border-color: #d39727; }
+.farm-admin .submit-row input[type=submit]:hover { border-color: var(--farm-focus); }
+.farm-admin #content-main > form > div > p:not(.errornote) { max-width: 62ch; padding: var(--space-5) var(--space-6) 0; color: var(--body-quiet-color); }
+.farm-admin #content-main > form > div > p:not(.errornote) + fieldset.module { border-top: 0; padding-top: 0; }
+.farm-admin.password-screen #content-main > form { max-width: 46rem; }
+.farm-admin.password-screen .aligned label:not(.required, .vCheckboxLabel)::after { content: none; }
+.farm-admin #id_usable_password { display: grid; gap: var(--space-1); }
+.farm-admin.password-screen .help ul { margin: 0; padding: 0; list-style: none; }
+.farm-admin .cancel-link { color: var(--body-quiet-color); }
+.farm-admin .cancel-link:hover { color: var(--body-loud-color); }
+.farm-admin .save-state { display: inline-flex; align-items: center; gap: .45rem; margin: 0 0 0 auto; color: var(--color-warning, #8a5a00); font-size: var(--text-sm); font-weight: 650; }
+.farm-admin .save-state::before { content: ""; width: .5rem; height: .5rem; background: var(--farm-harvest); }
+.farm-admin .save-state:empty { display: none; }
+
+/* Related records beside the form. */
+.farm-admin .record-rail .surface-head { align-items: center; padding: var(--space-3) var(--space-5); }
+.farm-admin .record-rail .surface-head h2 { margin: 0; font-family: var(--font-display); font-size: var(--text-md); font-weight: 600; letter-spacing: -.01em; }
+.farm-admin .rail-count { margin-left: .25rem; color: var(--body-quiet-color); font-family: var(--font-ui); font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.farm-admin .record-rail .surface-head > a { min-height: 44px; }
+.farm-admin .rail-list { margin: 0; padding: 0 var(--space-5); list-style: none; }
+.farm-admin .rail-list li + li { border-top: 1px solid var(--hairline-color); }
+.farm-admin .rail-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-3) 0; color: inherit; text-decoration: none; }
+.farm-admin .rail-row-main { min-width: 0; }
+.farm-admin .rail-row strong { display: block; color: var(--body-fg); font-weight: 650; overflow-wrap: anywhere; }
+.farm-admin .rail-row small { display: block; color: var(--body-quiet-color); font-size: var(--text-sm); }
+.farm-admin .rail-row:hover strong { color: var(--farm-forest-soft); text-decoration: underline; }
+.farm-admin .rail-row-aside { flex: 0 0 auto; color: var(--body-fg); font-size: var(--text-sm); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.farm-admin .rail-row-aside small { font-size: var(--text-xs); }
+.farm-admin .rail-empty { margin: 0; padding: var(--space-4) var(--space-5) var(--space-5); color: var(--body-quiet-color); font-size: var(--text-sm); }
+.farm-admin .record-rail .farm-map { margin: 0; overflow: hidden; }
+.farm-admin .record-rail .rail-map { height: 13rem; border-radius: 0; border-inline: 0; border-top: 0; }
+.farm-admin .rail-map-note { margin: 0; padding: var(--space-3) var(--space-5); color: var(--body-quiet-color); font-size: var(--text-sm); }
+
+/* Delete: its own quiet block, never next to Save. */
+.farm-admin .record-danger { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3) var(--space-5); padding: var(--space-4) var(--space-6); border: 1px solid var(--hairline-color); border-radius: var(--radius-md); }
+.farm-admin .record-danger > div { flex: 1 1 20rem; }
+.farm-admin .record-danger h2 { margin: 0; color: var(--body-fg); font-family: var(--font-ui); font-size: var(--text-md); font-weight: 650; }
+.farm-admin .record-danger p { max-width: 58ch; margin: .125rem 0 0; color: var(--body-quiet-color); font-size: var(--text-sm); }
+.farm-admin #content a.button.danger-outline { color: #9f2f2f; background: #fff; border-color: #dcb1ad; }
+.farm-admin #content a.button.danger-outline:hover { background: #fbefed; border-color: #9f2f2f; }
+
+/* Buttons and actions */
+.farm-admin :is(.button, input[type=submit], input[type=button]) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: .6rem 1.05rem; border-radius: 10px; font-weight: 700; text-decoration: none; text-transform: none; cursor: pointer; }
+.farm-admin #changelist-search input[type=submit] { color: var(--farm-forest); background: var(--farm-surface); border: 1px solid var(--hairline-color); }
+.farm-admin #changelist-search input[type=submit]:hover { border-color: var(--farm-forest); background: var(--farm-forest-tint); }
+.farm-admin .button.danger { color: #fff; background: #9f2f2f; border-color: #8a2424; box-shadow: none; }
+.farm-admin .button.danger:hover { background: #8a2424; }
+.farm-admin .confirm-panel { max-width: 44rem; padding: var(--space-5); border: 1px solid var(--hairline-color); border-radius: var(--radius-md); background: #fff; }
+.farm-admin .confirm-panel > * + * { margin-top: .85rem; }
+.farm-admin .confirm-panel ul { padding-left: 1.25rem; }
+.farm-admin .confirm-panel li { padding-block: .15rem; overflow-wrap: anywhere; }
+.farm-admin .confirm-actions { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
+
+/* Messages and utility surfaces */
+.farm-admin .messagelist { width: min(100%, var(--app-content)); margin: var(--space-4) auto 0; padding-inline: var(--app-gutter); list-style: none; }
+.farm-admin .messagelist li { padding: .75rem 1rem; border: 1px solid #b8d0bd; border-left: 4px solid var(--success); border-radius: var(--radius-sm); background: var(--farm-forest-tint); color: var(--farm-forest); }
+.farm-admin .messagelist .warning { border-color: #d7b357; background: var(--farm-harvest-soft); }
+.farm-admin .messagelist .error { border-color: #c98585; background: #f8e5e3; }
+.farm-admin :is(.calendarbox, .clockbox) { overflow: hidden; border-color: var(--border-color); border-radius: 10px; background: var(--farm-surface); box-shadow: var(--farm-shadow); }
+.farm-admin .delete-confirmation form, .farm-admin .password-change-form form { max-width: 56rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .farm-admin :is(.button, input[type=submit], input[type=button]), .farm-admin #changelist .paginator a, .farm-admin #result_list tbody tr { transition: background-color 160ms cubic-bezier(.23, 1, .32, 1), border-color 160ms cubic-bezier(.23, 1, .32, 1), color 160ms cubic-bezier(.23, 1, .32, 1), transform 160ms cubic-bezier(.23, 1, .32, 1); }
+  .farm-admin .button:active { transform: translateY(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .farm-admin *, .farm-admin *::before, .farm-admin *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Link buttons inside #content: restate every property a generic "#content a.button" rule
+   (e.g. one injected by a browser extension) could set, so record actions keep this theme. */
+.farm-admin #content a.button { display: inline-flex; margin: 0; padding: .6rem 1.05rem; color: var(--farm-forest); background: var(--farm-surface); border: 1px solid var(--hairline-color); font-family: inherit; font-size: 1rem; line-height: 1.4; text-decoration: none; }
+.farm-admin #content a.button:hover { background: var(--farm-forest-tint); border-color: var(--farm-forest); }
+.farm-admin #content a.button.primary { color: var(--farm-forest); background: var(--farm-harvest); border-color: #d39727; }
+.farm-admin #content a.button.primary:hover { background: #f0ba49; border-color: var(--farm-focus); }
+.farm-admin #content a.button.secondary { background: var(--farm-forest-tint); border-color: #b9cbbd; }
+
+/* Numbers in record tables line up on the right. */
+.farm-admin #result_list :is(.column-area_display, .field-area_display, .column-crop_count, .field-crop_count, .column-harvest_amount, .field-harvest_amount) { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Adaptive tiers for record screens; the breakpoints are described in workspace.css.
+   This block stays last so its rules follow everything they adjust. */
+@media screen and (max-width: 67.99rem) {
+  .farm-admin:not(.popup) #container { display: block; }
+  .farm-admin .breadcrumbs { padding-top: var(--space-4); }
+  .farm-admin .breadcrumbs a { min-height: 44px; }
+  .farm-admin .record-layout.has-rail { grid-template-columns: minmax(0, 46rem); grid-template-rows: none; grid-template-areas: "main" "rail" "danger"; justify-content: center; }
+  .farm-admin .record-facts, .farm-admin .record-layout { max-width: 46rem; }
+  .farm-admin .record-layout.has-rail { max-width: none; justify-content: start; }
+  .farm-admin .record-rail { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); align-items: start; }
+  .farm-admin .record-toolbar .filters a, .farm-admin #changelist .paginator :is(a, .this-page) { min-width: 44px; min-height: 44px; }
+  .farm-admin #result_list :is(td, th) { padding-inline: .75rem; }
+  .farm-admin #result_list tbody th a { display: inline-flex; align-items: center; min-height: 44px; }
+  .farm-admin #result_list tbody :is(td, th) { padding-block: .25rem; }
+  .farm-admin #result_list thead th a { display: inline-flex; align-items: center; min-height: 44px; }
+  .farm-admin #result_list thead th { padding-block: 0; }
+  .farm-admin #changelist-search .quiet a { display: inline-flex; align-items: center; min-height: 44px; }
+  .farm-admin .confirm-panel :is(a:not(.button), .cancel-link), .farm-admin .record-empty a { display: inline-flex; align-items: center; min-height: 44px; }
+  .farm-admin #id_usable_password label { display: flex; align-items: center; gap: .65rem; min-height: 44px; }
+  html:has(.farm-admin .submit-row) { scroll-padding-bottom: 5.5rem; }
+}
+
+@media screen and (max-width: 47.99rem) {
+  .farm-admin #content, .farm-admin .breadcrumbs, .farm-admin .messagelist { --app-gutter: 1rem; }
+  .farm-admin #content { padding-block: var(--space-4) var(--space-7); }
+  .farm-admin h1, .farm-admin #content h1 { font-size: 1.625rem; }
+
+  /* Breadcrumb: one link back to the parent, with room to tap. */
+  .farm-admin .breadcrumbs { padding-top: var(--space-1); }
+  .farm-admin .breadcrumbs li { display: none; }
+  .farm-admin .breadcrumbs li:nth-last-child(2) { display: flex; max-width: 100%; }
+  .farm-admin .breadcrumbs li:nth-last-child(2)::before { content: ""; width: .5rem; height: .5rem; margin-left: .25rem; border: solid var(--link-fg); border-width: 0 0 2px 2px; transform: rotate(45deg); }
+  .farm-admin .breadcrumbs a { font-size: var(--text-md); text-decoration: none; }
+  .farm-admin #container > nav + .main #content { padding-top: 0; }
+
+  /* Record lists ------------------------------------------------------------------------------ */
+  .farm-admin #content > .titles-and-tools { gap: var(--space-3); margin-bottom: var(--space-4); align-items: center; }
+  .farm-admin.record-screen #content > .titles-and-tools { margin-bottom: var(--space-4); }
+  .farm-admin.change-list #content > .titles-and-tools { flex-wrap: nowrap; }
+  .farm-admin.change-list .titles :is(.page-eyebrow, .page-intro) { display: none; }
+  .farm-admin.change-list .titles-and-tools > .button { flex: none; }
+  .farm-admin .page-intro { font-size: var(--text-sm); }
+
+  .farm-admin .record-toolbar { gap: var(--space-2); padding: var(--space-3); }
+  .farm-admin .record-toolbar #toolbar { flex: 1 1 100%; }
+  .farm-admin #changelist-search > div { flex-wrap: wrap; }
+  .farm-admin #changelist #searchbar { flex: 1 1 8rem; min-width: 0; max-width: none; font-size: var(--text-md); }
+  .farm-admin #changelist-search input[type=submit] { box-shadow: none; font-size: var(--text-md); }
+  .farm-admin #changelist-search .quiet { flex: 1 1 100%; }
+  .farm-admin #changelist-search .quiet a { display: inline-flex; align-items: center; min-height: 44px; }
+  .farm-admin .record-toolbar .options-toggle { display: inline-flex; width: 100%; min-height: 44px; }
+  .farm-admin .options-toggle b { min-width: 1.5rem; border-radius: var(--radius-xs); color: #fff; background: var(--farm-forest); font-size: var(--text-sm); line-height: 1.5rem; }
+  .farm-admin .options-toggle::after { content: ""; width: .5rem; height: .5rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-25%) rotate(45deg); }
+  .farm-admin .options-toggle[aria-expanded=true]::after { transform: translateY(25%) rotate(225deg); }
+  .farm-admin .record-options { display: grid; gap: var(--space-4); width: 100%; padding-top: var(--space-2); }
+  .farm-admin .options-label { display: block; flex: 1 0 100%; color: var(--body-quiet-color); font-size: var(--text-sm); font-weight: 650; }
+  .farm-admin .record-toolbar .sort-options { display: flex; }
+  .farm-admin .record-toolbar .sort-options a[aria-current] { color: #fff; background: var(--farm-forest); border-color: var(--farm-forest); }
+  @media (scripting: none) { .farm-admin .record-toolbar .options-toggle { display: none; } }
+  @media (scripting: enabled) { .farm-admin .record-options:not(.is-open) { display: none; } }
+
+  /* Table rows become list rows: the name, then labelled values. The whole row is the link. */
+  .farm-admin #changelist .results { overflow: visible; }
+  .farm-admin #result_list, .farm-admin #result_list tbody { display: block; }
+  .farm-admin #result_list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .farm-admin #result_list tbody tr { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); padding: var(--space-3) 2.5rem var(--space-3) var(--space-4); border-bottom: 1px solid var(--hairline-color); }
+  .farm-admin #result_list tbody tr:last-child { border-bottom: 0; }
+  .farm-admin #result_list tbody tr::after { content: ""; position: absolute; right: 1.125rem; top: 50%; width: .5rem; height: .5rem; border: solid var(--border-color); border-width: 2px 2px 0 0; transform: translateY(-50%) rotate(45deg); }
+  .farm-admin.change-list #result_list tbody tr :is(td, th):is(td, th) { grid-column: span 3; display: block; min-width: 0; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; font-size: var(--text-sm); white-space: normal; }
+  .farm-admin.change-list #result_list tbody tr :is(.field-area_display, .field-full_name) { grid-column: span 2; }
+  .farm-admin.change-list #result_list tbody tr :is(.field-crop_count, .field-is_active) { grid-column: span 1; }
+  .farm-admin.change-list #result_list tbody tr th:is(th) { grid-column: 1 / -1; font-size: var(--text-md); line-height: 1.35; }
+  .farm-admin #result_list tbody th a { min-height: 0; display: inline; }
+  .farm-admin #result_list tbody th a::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+  .farm-admin #result_list tbody th a:focus-visible { outline: 0; }
+  .farm-admin #result_list tbody th a:focus-visible::after { outline: 3px solid var(--farm-focus); outline-offset: -3px; }
+  .farm-admin #result_list tbody td::before { content: attr(data-label); display: block; color: var(--body-quiet-color); font-size: var(--text-xs); line-height: 1.4; }
+  .farm-admin #changelist .changelist-footer { padding: var(--space-2) var(--space-4); }
+  .farm-admin .record-empty { padding: var(--space-6) var(--space-4); }
+
+  /* Record screens ---------------------------------------------------------------------------- */
+  /* Summary strip: a list of label and value, not a row of tiles. */
+  .farm-admin .record-facts { grid-template-columns: minmax(0, 1fr); margin-bottom: var(--space-4); }
+  .farm-admin .record-fact { grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr); gap: 0 var(--space-3); padding: var(--space-2) var(--space-4); }
+  .farm-admin .record-fact dt { padding-top: .125rem; }
+  .farm-admin .record-fact dd { grid-column: 2; }
+  .farm-admin .record-fact-value { font-size: var(--text-md); }
+  .farm-admin .record-fact-value a { display: inline-flex; align-items: center; min-height: 44px; padding-block: .5rem; margin-block: -.5rem; }
+  .farm-admin fieldset.module { padding: var(--space-4) var(--space-4) var(--space-5); }
+  .farm-admin #content-main > form > div > p:not(.errornote) { padding: var(--space-4) var(--space-4) 0; }
+  .farm-admin .submit-row > .unset-password { flex: 1 1 100%; }
+  .farm-admin .form-row.form-multiline > .fieldBox { flex: 1 1 100%; }
+  /* Pairs of short values stay side by side; names, people and dates get the full width. */
+  .farm-admin .form-row.form-multiline > :is(.field-quantity, .field-unit, .field-latitude, .field-longitude) { flex: 1 1 8rem; }
+  .farm-admin .form-row.form-multiline > .field-area { flex: 1 1 100%; }
+  .farm-admin .form-row.form-multiline > .field-area input { max-width: 14rem; }
+  .farm-admin .form-row > .button, .farm-admin .record-danger .button { width: 100%; }
+  .farm-admin #content-main > form > div > .errornote { padding-inline: calc(var(--space-4) - 4px) var(--space-4); }
+  .farm-admin .record-layout, .farm-admin .record-rail { gap: var(--space-4); }
+  .farm-admin .record-rail .surface-head, .farm-admin .rail-empty, .farm-admin .rail-map-note { padding-inline: var(--space-4); }
+  .farm-admin .record-rail .surface-head { padding-block: var(--space-1); min-height: 52px; }
+  .farm-admin .rail-list { padding-inline: var(--space-4); }
+  .farm-admin .rail-empty { padding-block: var(--space-3) var(--space-4); }
+  .farm-admin .record-danger { padding: var(--space-4); }
+
+  /* Save bar: one row of thumb-sized buttons; the back link above already cancels. */
+  .farm-admin .submit-row { gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+  .farm-admin .submit-row > :is(.button, input[type=submit]) { flex: 1 1 0; min-height: 48px; padding-inline: .5rem; line-height: 1.2; white-space: normal; }
+  .farm-admin .submit-row > .button + .button { flex: 1.2 1 0; font-size: var(--text-sm); }
+  .farm-admin .submit-row > .button + .button ~ .cancel-link { display: none; }
+  .farm-admin .submit-row .cancel-link { padding-inline: var(--space-3); }
+  .farm-admin .save-state { order: -1; flex: 1 1 100%; margin: 0; }
+
+  .farm-admin .confirm-panel { padding: var(--space-4); }
+  .farm-admin .confirm-panel .button { width: 100%; }
+  .farm-admin .confirm-panel .confirm-actions .cancel-link { width: 100%; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* A docked bar would cover the field being edited when the window is this short (landscape, keyboard open). */
+@media screen and (max-width: 67.99rem) and (max-height: 30rem) {
+  .farm-admin .submit-row { position: static; }
+  html:has(.farm-admin .submit-row) { scroll-padding-bottom: 0; }
+}
+
+@media screen and (max-width: 22.5rem) {
+  .farm-admin #content, .farm-admin .breadcrumbs, .farm-admin .messagelist { --app-gutter: .75rem; }
+}

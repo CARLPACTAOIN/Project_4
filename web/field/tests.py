@@ -32,6 +32,32 @@ class ObservationWorkflow(TestCase):
         login = self.api.post("/api/v1/auth/login/", {"username":"collector","password":"test-password"})
         self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['token']}")
 
+    def test_farm_location_accuracy_is_optional_and_round_trips(self):
+        import uuid
+
+        for accuracy_fields, expected_status, expected_accuracy in (
+            ({"location_accuracy": "45.2"}, 201, "45.2"),
+            ({}, 201, None),
+            ({"location_accuracy": None}, 201, None),
+            ({"location_accuracy": "-0.1"}, 400, None),
+        ):
+            with self.subTest(accuracy_fields=accuracy_fields):
+                farm_id = str(uuid.uuid4())
+                result = self.api.post("/api/v1/farms/", {
+                    "id": farm_id, "name": "North field", "area": "1.250",
+                    "latitude": "14.000000", "longitude": "121.000000", **accuracy_fields,
+                }, format="json")
+                self.assertEqual(result.status_code, expected_status, result.data)
+                if expected_status == 400:
+                    self.assertIn("location_accuracy", result.data["fields"])
+                    continue
+                self.assertEqual(result.data["location_accuracy"], expected_accuracy)
+                detail = f"/api/v1/farms/{farm_id}/"
+                self.assertEqual(self.api.get(detail).data["location_accuracy"], expected_accuracy)
+                edited = self.api.patch(detail, {"name": "Updated field"}, format="json")
+                self.assertEqual(edited.status_code, 200, edited.data)
+                self.assertEqual(edited.data["location_accuracy"], expected_accuracy)
+
     def test_photo_review_replay_correction_conflict_and_approval(self):
         import io
         import uuid
@@ -47,11 +73,23 @@ class ObservationWorkflow(TestCase):
         self.assertEqual(self.api.get(self.endpoint).data["count"],1)
         detail = self.endpoint + record_id + "/"
         self.assertTrue(self.api.get(detail).data["has_photo"])
+        phone_photo = self.api.get(detail + "photo/")
+        self.assertEqual(phone_photo.status_code, 200)
+        self.assertEqual(b"".join(phone_photo.streaming_content), image.getvalue())
+        phone_photo.close()
+        self.assertEqual(APIClient().get(detail + "photo/").status_code, 401)
+        bare_id = str(uuid.uuid4())
+        bare = {"id": bare_id, "change_id": str(uuid.uuid4()), "condition": "Dry", "observed_on": "2026-11-27"}
+        self.assertEqual(self.api.post(self.endpoint, bare).status_code, 201)
+        self.assertEqual(self.api.get(self.endpoint + bare_id + "/photo/").status_code, 404)
         edit = {"base_version":1, "change_id":str(uuid.uuid4()), "condition":"Recovering"}
         self.assertEqual(self.api.patch(detail,edit).status_code,403)
         self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(f"/admin/field/observation/{record_id}/change/").status_code, 404)
+        self.assertContains(self.client.get("/review/"), f"/review/photos/{record_id}/")
         photo_response = self.client.get(f"/review/photos/{record_id}/")
         self.assertEqual(photo_response.status_code, 200)
+        self.assertEqual(b"".join(photo_response.streaming_content), image.getvalue())
         photo_response.close()
         decision = {"id":record_id,"version":1,"decision":"needs_correction"}
         self.assertContains(self.client.post("/",decision),"Enter a correction note")
@@ -118,7 +156,12 @@ class ObservationWorkflow(TestCase):
         login = other.post("/api/v1/auth/login/", {"username": "operator", "password": "test-password"})
         other.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['token']}")
         self.assertEqual(other.get(endpoint).data["count"], 1)
+        listed = other.get("/api/v1/farms/").data["results"][0]
+        self.assertEqual((listed["operator_name"], listed["enumerator_name"]), ("operator", "collector"))
+        self.assertEqual(self.api.get(f"/api/v1/farms/{farm_id}/").data["operator_name"], "operator")
+        self.assertEqual(other.get(f"/api/v1/farms/{farm_id}/field-observations/").status_code, 200)
         self.assertEqual(other.post(endpoint, crop).status_code, 403)
         Farm.objects.filter(pk=farm_id).update(operator=None)
         self.assertEqual(other.get(endpoint).status_code, 403)
+        self.assertIsNone(self.api.get(f"/api/v1/farms/{farm_id}/").data["operator_name"])
         self.assertTrue(CropRecord.objects.filter(pk=crop["id"]).exists())

@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.http import FileResponse
 from rest_framework.exceptions import MethodNotAllowed
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
@@ -38,24 +39,42 @@ class Scope(MobileView):
         return Response({"farm_ids": list(available(request.user).values_list("id", flat=True))})
 
 
+def person(user):
+    return (user.get_full_name() or user.username) if user else None
+
+
 class FarmFields(serializers.ModelSerializer):
     id = serializers.UUIDField()
     area = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal("0.001"))
     latitude = serializers.DecimalField(max_digits=9, decimal_places=6, min_value=-90, max_value=90)
     longitude = serializers.DecimalField(max_digits=9, decimal_places=6, min_value=-180, max_value=180)
+    location_accuracy = serializers.DecimalField(
+        max_digits=7, decimal_places=1, min_value=Decimal("0"), required=False, allow_null=True,
+    )
+    # People are assigned by administrators in the web app; the phone only shows them.
+    operator_name = serializers.SerializerMethodField()
+    enumerator_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Farm
-        fields = ["id", "name", "area", "latitude", "longitude"]
+        fields = ["id", "name", "area", "latitude", "longitude", "location_accuracy",
+                  "operator_name", "enumerator_name"]
+
+    def get_operator_name(self, farm):
+        return person(farm.operator)
+
+    def get_enumerator_name(self, farm):
+        return person(getattr(farm, "enumerator", None))
 
 
 class Farms(MobileView):
     def get(self, request, farm_id=None):
-        records = available(request.user).filter(name__icontains=request.query_params.get("search", ""))
+        records = available(request.user).select_related("operator", "enumerator").filter(
+            name__icontains=request.query_params.get("search", ""))
         if farm_id:
             farm = records.filter(pk=farm_id).first()
             return Response(FarmFields(farm).data) if farm else error("farm_access_lost", "Farm access has changed.", 403)
-        return page(request, records.values("id", "name", "area", "latitude", "longitude"))
+        return page(request, records, FarmFields)
 
     @transaction.atomic
     def post(self, request):
@@ -278,3 +297,17 @@ class Observations(MobileView):
 
     def ack(self, receipt):
         return Response({"change_id": receipt.change_id, "record_id": receipt.observation_id, "version": receipt.version}, status=receipt.http_status)
+
+
+class ObservationPhoto(MobileView):
+    """The stored photo of one observation, for anyone who can see the farm."""
+
+    def get(self, request, farm_id, record_id):
+        if not available(request.user).filter(pk=farm_id).exists():
+            return error("farm_access_lost", "Farm access has changed.", 403)
+        record = Observation.objects.filter(pk=record_id, farm_id=farm_id).first()
+        if not record:
+            return error("record_not_found", "Observation unavailable.", 404)
+        if not record.photo:
+            return error("record_not_found", "This observation has no photo.", 404)
+        return FileResponse(record.photo.open("rb"))

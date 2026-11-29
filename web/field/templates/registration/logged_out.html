@@ -1,0 +1,12 @@
+{% extends "field/base.html" %}
+{% block title %}Signed out · Linang{% endblock %}
+{% block layout %}
+<header class="landing-header">{% include "field/brand.html" %}</header>
+<main id="main" class="status-page">
+  <section class="panel">
+    <h1>You’re signed out</h1>
+    <p>Sign in again to return to the web workspace.</p>
+    <a class="button primary" href="{% url 'admin:login' %}?next={% url 'overview' %}">Sign in</a>
+  </section>
+</main>
+{% endblock %}

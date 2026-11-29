@@ -1,0 +1,23 @@
+{% load static farm_assets %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#163c2d">
+  <link rel="icon" href="{% static 'field/brand/linang-mark.svg' %}" type="image/svg+xml">
+  <title>{% block title %}Linang{% endblock %}</title>
+  <link rel="stylesheet" href="{% farm_stylesheet 'field/workspace.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body class="farm-ui">
+  <a class="skip-link" href="#main">Skip to content</a>
+  {% block layout %}
+  <div class="workspace">
+    {% include "field/sidebar.html" %}
+    <main id="main" class="content">{% block content %}{% endblock %}</main>
+  </div>
+  {% endblock %}
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

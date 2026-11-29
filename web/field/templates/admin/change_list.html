@@ -1,0 +1,51 @@
+{% extends "admin/change_list.html" %}
+{% load i18n admin_list admin_urls farm_nav %}
+{# Record list: one toolbar (search + filter chips), a plain table, and a real empty state. #}
+{% block breadcrumbs %}{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block content_title %}<p class="page-eyebrow">Records</p><h1>{{ title }}</h1>{% if list_intro %}<p class="page-intro">{{ list_intro }}</p>{% endif %}{% endblock %}
+{% block object-tools %}
+  {% if has_add_permission %}
+    {% url cl.opts|admin_urlname:'add' as add_url %}
+    <a class="button primary" href="{% add_preserved_filters add_url is_popup to_field %}">Add {{ record_noun }}</a>
+  {% endif %}
+{% endblock %}
+{% block filters %}{% endblock %}
+{% block search %}
+  <div class="record-toolbar">
+    {% search_form cl %}
+    {% active_filters cl as filter_count %}
+    <button class="button options-toggle" type="button" aria-expanded="false" aria-controls="record-options" data-toggle="record-options">Filter and sort{% if filter_count %} <b>{{ filter_count }}<span class="visually-hidden"> active</span></b>{% endif %}</button>
+    <div class="record-options" id="record-options">
+    {% for spec in cl.filter_specs %}
+      {% filter_chips cl spec as chips %}
+      <nav class="filters" aria-label="Filter by {{ spec.title }}"><span class="options-label" aria-hidden="true">{{ spec.title|capfirst }}</span>
+        {% for label, url, selected in chips %}<a href="{{ url }}"{% if selected %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+      </nav>
+    {% endfor %}
+    <nav class="filters sort-options" aria-label="Sort by"><span class="options-label" aria-hidden="true">Sort by</span>
+      {% sort_choices cl as sorts %}
+      {% for label, url, direction in sorts %}<a href="{{ url }}"{% if direction %} aria-current="true"{% endif %}>{{ label|capfirst }}{% if direction %}<span aria-hidden="true">{% if direction == 'ascending' %} ↑{% else %} ↓{% endif %}</span><span class="visually-hidden">, {{ direction }}</span>{% endif %}</a>{% endfor %}
+    </nav>
+    </div>
+  </div>
+{% endblock %}
+{% block date_hierarchy %}{% endblock %}
+{% block result_list %}
+  {% if cl.result_count %}
+    {% result_list cl %}
+  {% else %}
+    <div class="record-empty">
+      {% if cl.query or cl.has_active_filters %}
+        <h2>No matching {{ title|lower }}</h2>
+        <p>Try another search, or <a href="?">show everything</a>.</p>
+      {% else %}
+        <h2>No {{ title|lower }} yet</h2>
+        <p>{% if has_add_permission %}Add the first {{ record_noun }} to get started.{% elif cl.opts.model_name == "fieldactivity" %}Activities appear here after farm operators sync them from their phones.{% else %}Nothing has been recorded yet.{% endif %}</p>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}
+{% block pagination %}
+  {% if cl.result_count %}<div class="changelist-footer">{% pagination cl %}</div>{% endif %}
+{% endblock %}

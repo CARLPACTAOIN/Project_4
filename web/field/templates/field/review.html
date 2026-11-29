@@ -1,16 +1,135 @@
-<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Observation review · Farm monitoring</title>
-<style>
-:root{font:100%/1.55 Roboto,system-ui,sans-serif;color:#192b26;background:#f5f8f6;color-scheme:light}
-body{margin:0}main,header>div{max-width:62rem;margin:auto;padding:1rem clamp(1rem,4vw,3rem)}
-header{background:#173c31;color:#f5f8f6}header>div{display:flex;justify-content:space-between}a{color:inherit}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.15;margin:2rem 0}
-article{border-top:1px solid #a7b9af;padding:1.5rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:1.5rem}h2,p{margin:0 0 .65rem}img{max-width:100%;max-height:24rem;object-fit:contain}
-textarea,button{font:inherit;border:1px solid #6a8176;border-radius:.4rem;padding:.65rem}textarea{display:block;box-sizing:border-box;width:100%;margin:.3rem 0 .8rem}button{min-height:44px;cursor:pointer;background:#e5eee8;color:#163e31}button.primary{background:#215543;color:#f7faf8}button:hover{filter:brightness(.93)}:focus-visible{outline:3px solid #a76709;outline-offset:3px}.status{font-weight:650;color:#245241}.note{white-space:pre-wrap;overflow-wrap:anywhere}
-</style><header><div><strong>Farm monitoring</strong><a href="/admin/">Administration</a></div></header>
-<main><h1>Observation review</h1>{% if message %}<p role="alert">{{ message }}</p>{% endif %}
-{% for record in records %}<article><section><p class="status">{{ record.get_review_status_display }}</p><h2>{{ record.farm.name }}</h2><p>{{ record.observed_on }} · {{ record.author.username }}</p>
-<p><strong>{{ record.condition }}</strong></p>{% if record.issues %}<p class="note">{{ record.issues }}</p>{% endif %}<p class="note">{{ record.notes }}</p>
-{% if record.photo %}<a href="{% url 'review-photo' record.id %}"><img src="{% url 'review-photo' record.id %}" alt="Field photo submitted for {{ record.farm.name }}"></a>{% endif %}</section>
-<section>{% if record.review_status == 'pending_review' %}<form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ record.id }}"><input type="hidden" name="version" value="{{ record.version }}"><label>Correction note<textarea name="note" rows="3" required></textarea></label><button class="primary" name="decision" value="approved" formnovalidate>Approve observation</button> <button name="decision" value="needs_correction">Request correction</button></form>{% else %}<p class="note">{{ record.correction_note }}</p>{% endif %}</section></article>
-{% empty %}<p>Observations appear here after an enumerator syncs a farm visit.</p>{% endfor %}</main></html>
+{% extends "field/base.html" %}
+{% load farm_assets %}
+{% block title %}Review queue · Linang{% endblock %}
+{% block content %}
+<div class="review{% if opened %} is-open{% endif %}">
+<header class="page-head">
+  <div>
+    <p class="page-eyebrow">Field observations</p>
+    <h1>Review queue</h1>
+    <p class="page-intro">Approve what enumerators sent in, or return it with a note saying what to fix.</p>
+  </div>
+</header>
+
+{% for message in messages %}<p class="feedback" role="status">{{ message }}</p>{% endfor %}
+
+<div class="review-toolbar">
+  <nav class="segmented" aria-label="Observation status">
+    {% for value, label, count in statuses %}
+      <a href="{% querystring status=value q=search page=None open=None %}"{% if selected_status == value %} aria-current="page"{% endif %}><span>{% if value == "pending_review" %}Pending<span class="wide-only"> Review</span>{% elif value == "needs_correction" %}<span class="wide-only">Needs Correction</span><span class="phone-only">Returned</span>{% else %}{{ label }}{% endif %}</span> <span class="count">{{ count }}</span></a>
+    {% endfor %}
+  </nav>
+  <form method="get" action="{% url 'review' %}" role="search">
+    <input type="hidden" name="status" value="{{ selected_status }}">
+    {% if observed_before %}<input type="hidden" name="observed_before" value="{{ observed_before|date:'Y-m-d' }}">{% endif %}
+    <label class="visually-hidden" for="review-search">Search observations</label>
+    <span class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+      <input type="search" id="review-search" name="q" value="{{ search }}" maxlength="200" placeholder="Farm, crop, person or note"></span>
+    <button class="button" type="submit">Search</button>
+    {% if search %}<a class="search-clear" href="{% querystring status=selected_status q=None page=None open=None %}">Clear</a>{% endif %}
+  </form>
+</div>
+
+{% if observed_before %}
+  <p class="quiet review-date-filter">Showing observations before {{ observed_before|date:'M j, Y' }}. <a href="{% querystring observed_before=None page=None open=None %}">Clear date filter</a></p>
+{% endif %}
+
+{% if opened %}
+<nav class="review-steps" aria-label="Queue position">
+  <a class="review-back" href="{% querystring status=selected_status q=search page=records.number open=None %}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>Queue</a>
+  {% if position %}
+  <span class="review-position">{{ position }} of {{ records.paginator.count }}</span>
+  {% if previous_id %}<a class="step" href="{% querystring status=selected_status q=search page=None open=previous_id %}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg><span class="visually-hidden">Previous observation</span></a>{% else %}<span class="step" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></span>{% endif %}
+  {% if next_id %}<a class="step" href="{% querystring status=selected_status q=search page=None open=next_id %}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6"/></svg><span class="visually-hidden">Next observation</span></a>{% else %}<span class="step" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></svg></span>{% endif %}
+  {% endif %}
+</nav>
+{% endif %}
+
+{% if records.paginator.count or selected %}
+<div class="review-layout">
+  <section class="surface queue-list" aria-labelledby="queue-title">
+    <header class="surface-head">
+      <h2 id="queue-title">{{ records.paginator.count }} observation{{ records.paginator.count|pluralize }}</h2>
+      <p>Oldest first</p>
+    </header>
+    <ol>
+      {% for record in records %}
+        <li><a class="queue-item" href="{% querystring status=selected_status q=search page=records.number open=record.id %}#observation"{% if record == selected %} aria-current="true"{% endif %}>
+          {% if record.photo %}<span class="row-thumb"><img src="{% url 'review-photo' record.id %}" alt="" loading="lazy" width="48" height="36"></span>
+          {% else %}<span class="row-thumb is-empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>{% endif %}
+          <span><strong>{{ record.farm.name }}</strong><small>{{ record.condition }}</small><small>{{ record.observed_on|date:'M j' }} · {{ record.author.get_full_name|default:record.author.get_username }}</small></span>
+        </a></li>
+      {% endfor %}
+    </ol>
+    {% if records.has_other_pages %}
+      <nav class="pagination" aria-label="Queue pages">
+        {% if records.has_previous %}<a href="{% querystring status=selected_status q=search page=records.previous_page_number open=None %}">← Previous</a>{% else %}<span></span>{% endif %}
+        <span>Page {{ records.number }} of {{ records.paginator.num_pages }}</span>
+        {% if records.has_next %}<a href="{% querystring status=selected_status q=search page=records.next_page_number open=None %}">Next →</a>{% else %}<span></span>{% endif %}
+      </nav>
+    {% endif %}
+  </section>
+
+  {% with record=selected %}
+  <article class="surface observation-detail" id="observation" aria-labelledby="observation-title">
+    <header class="detail-head">
+      <div>
+        <h2 id="observation-title">{{ record.farm.name }}</h2>
+        <p class="detail-meta">
+          <span>Observed <time datetime="{{ record.observed_on|date:'Y-m-d' }}">{{ record.observed_on|date:'M j, Y' }}</time></span>
+          <span>by {{ record.author.get_full_name|default:record.author.get_username }}</span>
+          {% if record.crop_record %}<span>{{ record.crop_record.crop_type }} · {{ record.crop_record.variety }}</span>{% endif %}
+        </p>
+      </div>
+      <span class="status status-{{ record.review_status }}">{{ record.get_review_status_display }}</span>
+    </header>
+    <div class="detail-body">
+      <div>
+        {% if record.photo %}
+          <a class="detail-photo" href="{% url 'review-photo' record.id %}"><img src="{% url 'review-photo' record.id %}" alt="Field photo from {{ record.farm.name }}, {{ record.observed_on|date:'M j' }}"></a>
+          <a class="detail-photo-link" href="{% url 'review-photo' record.id %}">Open full-size photo</a>
+        {% else %}
+          <div class="detail-photo is-empty">No photo was attached to this observation.</div>
+        {% endif %}
+      </div>
+      <dl class="detail-facts">
+        <div><dt>Condition</dt><dd class="condition">{{ record.condition }}</dd></div>
+        <div><dt>Issues</dt><dd>{{ record.issues|default:"None reported" }}</dd></div>
+        {% if record.notes %}<div><dt>Notes</dt><dd>{{ record.notes }}</dd></div>{% endif %}
+        {% if record.correction_note %}<div><dt>Returned with this note</dt><dd class="returned">{{ record.correction_note }}</dd></div>{% endif %}
+      </dl>
+    </div>
+    {% if record.review_status == 'pending_review' %}
+      <form class="decision{% if record == failed_record and error %} is-returning{% endif %}" method="post" action="{% url 'review' %}{% querystring status=selected_status q=search page=records.number open=None %}">
+        {% csrf_token %}
+        <input type="hidden" name="id" value="{{ record.id }}">
+        <input type="hidden" name="version" value="{{ record.version }}">
+        {% if record == failed_record and error %}<p class="alert" id="decision-error" role="alert">{{ error }}</p>{% endif %}
+        <div class="decision-note">
+          <label for="decision-note">Note for the enumerator <small>(needed only to return it)</small></label>
+          <textarea id="decision-note" name="note" rows="3" placeholder="What should they check or re-record?"{% if record == failed_record and error %} aria-describedby="decision-error"{% endif %}>{% if record == failed_record %}{{ attempted_note }}{% endif %}</textarea>
+        </div>
+        <div class="decision-actions">
+          <button class="button primary" name="decision" value="approved"><span>Approve<span class="wide-only"> observation</span></span></button>
+          <button class="button secondary" name="decision" value="needs_correction"><span>Return<span class="wide-only"> for correction</span></span></button>
+          <button class="button decision-cancel" type="button" data-cancel-return>Cancel</button>
+        </div>
+      </form>
+    {% else %}
+      {% if record == failed_record and error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+      <p class="decision-done">{% if record.review_status == 'approved' %}Approved. Nothing more to do here.{% else %}Returned to {{ record.author.get_full_name|default:record.author.get_username }}. It comes back to Pending Review when they resubmit.{% endif %}</p>
+    {% endif %}
+  </article>
+  {% endwith %}
+</div>
+{% else %}
+  <div class="panel empty">
+    {% if search %}<h2>No matching observations</h2><p>Try a different search or choose another status.</p>
+    {% elif selected_status == 'pending_review' %}<h2>Nothing waiting for review</h2><p>New observations appear here after enumerators sync them.</p>
+    {% elif selected_status == 'needs_correction' %}<h2>No observations need correction</h2><p>Observations you return to enumerators appear here until they resubmit.</p>
+    {% else %}<h2>No approved observations yet</h2><p>Observations you approve appear here.</p>{% endif %}
+  </div>
+{% endif %}
+</div>
+{% endblock %}
+{% block extra_scripts %}<script defer src="{% farm_stylesheet 'field/review.js' %}"></script>{% endblock %}

@@ -1,0 +1,11 @@
+{% load i18n admin_urls %}
+{# One primary action named for what it does; "add another" only while adding. Delete lives in its own block below the form. #}
+<div class="submit-row">
+{% block submit-row %}
+{% if show_save %}<button type="submit" class="button primary" name="_save">{% if add %}Add {{ record_noun|default:opts.verbose_name }}{% else %}Save changes{% endif %}</button>{% endif %}
+{% if show_save_and_add_another %}<button type="submit" class="button" name="_addanother"><span class="wide-only">Save and add another</span><span class="phone-only">Save, add another</span></button>{% endif %}
+{% url opts|admin_urlname:'changelist' as changelist_url %}
+<a href="{% add_preserved_filters changelist_url %}" class="cancel-link">Cancel</a>
+<p class="save-state" role="status" aria-live="polite"></p>
+{% endblock %}
+</div>

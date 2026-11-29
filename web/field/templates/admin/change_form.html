@@ -1,0 +1,93 @@
+{% extends "admin/change_form.html" %}
+{% load i18n static admin_urls %}
+{# Record screen: title and summary strip, the form beside its related records, and delete kept apart below. #}
+{% block extrahead %}{{ block.super }}
+  {% if farm_point %}
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script defer src="{% static 'field/farm_map.js' %}"></script>
+  {% endif %}
+  <script defer src="{% static 'field/record_form.js' %}"></script>
+{% endblock %}
+{% block bodyclass %}{{ block.super }} record-screen{% endblock %}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url opts|admin_urlname:'changelist' %}">{{ list_title }}</a></li>
+  <li aria-current="page">{{ title }}</li>
+</ol>
+{% endblock %}
+{% block object-tools %}{% endblock %}
+{% block content_subtitle %}{% if add and add_intro %}<p class="page-intro">{{ add_intro }}</p>{% endif %}{% endblock %}
+
+{% block content %}
+{% if record_facts %}
+  <dl class="record-facts" aria-label="Summary">
+    {% for item in record_facts %}
+      <div class="record-fact{% if item.tone %} is-{{ item.tone }}{% endif %}">
+        <dt>{{ item.label }}</dt>
+        <dd class="record-fact-value">{% if item.url %}<a href="{{ item.url }}">{{ item.value }}</a>{% else %}{{ item.value }}{% endif %}</dd>
+        {% if item.note %}<dd class="record-fact-note">{% if item.tone == "warn" %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16.5v.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>{% endif %}{{ item.note }}</dd>{% endif %}
+      </div>
+    {% endfor %}
+  </dl>
+{% endif %}
+<div class="record-layout{% if record_panels or farm_point %} has-rail{% endif %}">
+  <div class="record-main">{{ block.super }}</div>
+
+  {% if record_panels or farm_point %}
+    <aside class="record-rail" aria-label="Related records">
+      {% if farm_point %}
+        <section class="surface rail-panel farm-map" aria-labelledby="farm-location-title">
+          <header class="surface-head"><h2 id="farm-location-title">Saved location</h2></header>
+          {{ farm_point|json_script:"farm-points" }}
+          <div id="farm-map" class="farm-map-view rail-map" role="region" aria-label="Map of {{ original }}">
+            <p>Map unavailable offline. {{ farm_point.0.lat|floatformat:6 }}, {{ farm_point.0.lng|floatformat:6 }}</p>
+          </div>
+          <p class="rail-map-note">{% if farm_point.0.trusted %}Within ±{{ gps_accuracy_limit }} m, good enough for reports.{% else %}Low or unknown accuracy. Recapture it on the next visit.{% endif %}</p>
+        </section>
+      {% endif %}
+      {% for group in record_panels %}
+        <section class="surface rail-panel" aria-labelledby="rail-{{ forloop.counter }}-title">
+          <header class="surface-head">
+            <h2 id="rail-{{ forloop.counter }}-title">{{ group.title }}{% if group.rows %} <span class="rail-count">{{ group.rows|length }}</span>{% endif %}</h2>
+            {% if group.add_url %}<a href="{{ group.add_url }}">{{ group.add_label }}</a>{% endif %}
+          </header>
+          {% if group.rows %}
+            <ul class="rail-list">
+              {% for row in group.rows %}
+                <li><a class="rail-row" href="{{ row.url }}">
+                  <span class="rail-row-main"><strong>{{ row.title }}</strong>{% if row.note %}<small>{{ row.note }}</small>{% endif %}</span>
+                  {% if row.aside %}<span class="rail-row-aside">{% if row.aside_note %}<small>{{ row.aside_note }}</small>{% endif %}{{ row.aside }}</span>{% endif %}
+                </a></li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="rail-empty">{{ group.empty }}</p>
+          {% endif %}
+        </section>
+      {% endfor %}
+    </aside>
+  {% endif %}
+
+  {% if change and original and has_delete_permission and not is_popup %}
+    {% url opts|admin_urlname:'delete' original.pk|admin_urlquote as delete_url %}
+    <section class="record-danger" aria-labelledby="record-danger-title">
+      <div>
+        <h2 id="record-danger-title">Delete this {{ record_noun|default:opts.verbose_name }}</h2>
+        <p>{% if opts.model_name == "user" %}To stop someone signing in, turn off <strong>Can sign in</strong> instead. Deleting is only possible before they’ve submitted records.{% else %}Removes it for good. You’ll see what else is affected and confirm on the next page.{% endif %}</p>
+      </div>
+      <a class="button danger-outline" href="{% add_preserved_filters delete_url %}">Delete {{ record_noun|default:opts.verbose_name }}</a>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block after_field_sets %}
+  {% if opts.model_name == "user" and original %}
+    <fieldset class="module aligned">
+      <h2 class="fieldset-heading">Password</h2>
+      <div class="description">Passwords are never shown, here or anywhere else.</div>
+      <div class="form-row"><a class="button secondary" href="{% url 'admin:auth_user_password_change' original.pk|admin_urlquote %}">Set a new password</a></div>
+    </fieldset>
+  {% endif %}
+{% endblock %}

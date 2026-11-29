@@ -1,0 +1,69 @@
+{% extends "field/base.html" %}
+{% load static farm_assets %}
+{% block title %}Sign in · Linang{% endblock %}
+{% block head %}
+  <link rel="preload" href="{% static 'field/fonts/instrument-sans.woff2' %}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{% farm_stylesheet 'field/landing.css' %}">
+  <script src="{% static 'field/landing.js' %}" defer></script>
+{% endblock %}
+{% block layout %}
+<div class="landing">
+  <figure class="landing-photo">
+    <picture>
+      <source type="image/webp" srcset="{% static 'field/photos/nagacadan-terraces-1200.webp' %} 1200w, {% static 'field/photos/nagacadan-terraces-2264.webp' %} 2264w" sizes="(min-width: 60rem) 65vw, 100vw">
+      <img src="{% static 'field/photos/nagacadan-terraces-1200.jpg' %}" srcset="{% static 'field/photos/nagacadan-terraces-1200.jpg' %} 1200w, {% static 'field/photos/nagacadan-terraces-2264.jpg' %} 2264w" sizes="(min-width: 60rem) 65vw, 100vw" width="2264" height="1440" alt="Farmers transplanting rice seedlings across flooded terraces." fetchpriority="high">
+    </picture>
+  </figure>
+
+  <header class="landing-brand">{% include "field/brand.html" %}</header>
+
+  <div class="landing-hero">
+    <p class="landing-tagline">Every field, on record.</p>
+    <p class="landing-lede">Farm, crop and harvest records gathered on the phone, offline when they have to be, and reviewed here before they reach a report.</p>
+  </div>
+
+  <ol class="landing-steps" aria-label="How records reach Linang">
+    <li><span class="step-name">Record</span> <span class="step-text">Field enumerators and farm operators log farms, crops, observations and harvests in the mobile app.</span></li>
+    <li><span class="step-name">Sync</span> <span class="step-text">Entries saved without signal upload once the phone reconnects.</span></li>
+    <li><span class="step-name">Review</span> <span class="step-text">Administrators approve or return observations, keep records accurate and read the reports.</span></li>
+  </ol>
+
+  <main id="main" class="landing-auth">
+    <section class="signin" aria-labelledby="signin-title">
+      <p class="signin-kicker">Administrator console</p>
+      <h1 id="signin-title">Sign in to Linang</h1>
+      {% if user.is_authenticated %}
+        <p class="alert">You’re signed in as {{ user.get_username }}, which isn’t an administrator account. Sign in with one to continue.</p>
+      {% endif %}
+      <form method="post" action="{{ app_path }}" data-signin-form>
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        {% if form.non_field_errors %}<div class="alert" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+        <div class="form-field">
+          <label for="{{ form.username.id_for_label }}">{{ form.username.label }}</label>
+          {{ form.username }}
+          {{ form.username.errors }}
+        </div>
+        <div class="form-field">
+          <label for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
+          <div class="password-field">
+            {{ form.password }}
+            <button type="button" class="password-toggle" aria-controls="{{ form.password.id_for_label }}" aria-pressed="false" hidden>Show</button>
+          </div>
+          {{ form.password.errors }}
+        </div>
+        <button class="button primary signin-submit" type="submit"><span>Sign in</span></button>
+      </form>
+
+      <aside class="signin-mobile" aria-label="Field accounts">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+        <p><strong>Working in the field?</strong> Field enumerator and farm operator accounts sign in on the Linang mobile app, not here.</p>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="landing-credit">
+    <p>Photo: <a href="https://commons.wikimedia.org/wiki/File:Nagacadan_Rice_Terraces.jpg">Nagacadan Rice Terraces</a>, Kiangan, Ifugao, by Shubert Ciencia, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, cropped.</p>
+  </footer>
+</div>
+{% endblock %}

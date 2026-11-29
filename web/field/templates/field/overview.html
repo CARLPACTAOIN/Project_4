@@ -1,0 +1,156 @@
+{% extends "field/base.html" %}
+{% load farm_format static %}
+{% block title %}Overview · Linang{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+{% endblock %}
+{% block extra_scripts %}
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script defer src="{% static 'field/farm_map.js' %}"></script>
+{% endblock %}
+{% block content %}
+<div class="overview">
+<header class="page-head">
+  <div>
+    <p class="page-eyebrow"><time datetime="{{ today|date:'Y-m-d' }}">{{ today|date:'l, F j, Y' }}</time></p>
+    <h1>Overview</h1>
+  </div>
+  <div class="page-actions">
+    <a class="button primary" href="{% url 'review' %}">{% if pending_count %}Review {{ pending_count }} observation{{ pending_count|pluralize }}{% else %}Open review queue{% endif %}</a>
+  </div>
+</header>
+
+<section class="metrics overview-metrics" aria-label="At a glance">
+  <a class="metric{% if pending_count %} is-priority{% endif %}" href="{% url 'review' %}">
+    <span class="metric-label">Awaiting review</span>
+    <span class="metric-value">{{ pending_count }}</span>
+    <span class="metric-note">{% if oldest_wait is None %}Queue is clear{% elif oldest_wait == 0 %}Oldest from today{% else %}Oldest waiting {{ oldest_wait }} day{{ oldest_wait|pluralize }}{% endif %}</span>
+    <span class="metric-go" aria-hidden="true">{% if pending_count %}Review now{% else %}Open queue{% endif %}</span>
+  </a>
+  <a class="metric" href="{% url 'review' %}?status=needs_correction">
+    <span class="metric-label">Returned<span class="wide-only"> for correction</span></span>
+    <span class="metric-value">{{ correction_count }}</span>
+    <span class="metric-note">Waiting on enumerators</span>
+  </a>
+  <a class="metric" href="{% url 'admin:field_croprecord_changelist' %}">
+    <span class="metric-label"><span class="wide-only">Crops growing</span><span class="phone-only">Growing</span></span>
+    <span class="metric-value">{{ growing_count }}</span>
+    <span class="metric-note">On {{ growing_farms }} of {{ farm_count }} farm{{ farm_count|pluralize }}</span>
+  </a>
+  <a class="metric" href="{% url 'admin:field_croprecord_changelist' %}">
+    <span class="metric-label"><span class="wide-only">Harvests due in 30 days</span><span class="phone-only">Due in 30 days</span></span>
+    <span class="metric-value">{{ due_soon_count }}</span>
+    <span class="metric-note">{% if next_due %}Next on {{ next_due|date:'M j' }}{% else %}None scheduled{% endif %}</span>
+  </a>
+</section>
+
+<section id="map" class="surface farm-map" aria-labelledby="map-title">
+  <header class="surface-head">
+    <h2 id="map-title">Farm map</h2>
+  </header>
+  <div class="surface-body">
+    {{ farm_points|json_script:"farm-points" }}
+    {% if farm_points %}
+      <div id="farm-map" class="farm-map-view" role="region" aria-label="Map of farm locations">
+        <p>Map unavailable offline. {{ farm_points|length }} farm{{ farm_points|length|pluralize }} {{ farm_points|length|pluralize:"has,have" }} locations.</p>
+      </div>
+      <ul class="farm-map-key" aria-label="Map key">
+        <li><span class="farm-map-dot" aria-hidden="true"></span>Trusted location (±{{ gps_accuracy_limit }} m or better)</li>
+        <li><span class="farm-map-dot is-low" aria-hidden="true"></span>Low or unknown accuracy</li>
+        <li class="touch-only">Use two fingers to move the map</li>
+      </ul>
+    {% else %}
+      <div class="empty"><p>No farm locations recorded yet. Capture a location from the mobile app when registering a farm.</p></div>
+    {% endif %}
+    {% if farms_without_location %}
+      <p class="farm-map-missing"><a href="{% url 'admin:field_farm_changelist' %}">{{ farms_without_location }} farm{{ farms_without_location|pluralize }} {{ farms_without_location|pluralize:"has,have" }} no location yet</a></p>
+    {% endif %}
+  </div>
+</section>
+
+<div class="overview-grid">
+  <div class="stack">
+    <section class="surface ov-pending" aria-labelledby="pending-title">
+      <header class="surface-head">
+        <h2 id="pending-title">Review next</h2>
+        {% if pending_records %}<a href="{% url 'review' %}">Open queue <span aria-hidden="true">→</span></a>{% endif %}
+      </header>
+      <div class="surface-body">
+        {% for record in pending_records %}
+          <a class="data-row" href="{% url 'review' %}?open={{ record.id }}">
+            <span class="row-main">
+              {% if record.photo %}<span class="row-thumb"><img src="{% url 'review-photo' record.id %}" alt="" loading="lazy" width="56" height="42"></span>
+              {% else %}<span class="row-thumb is-empty" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h3l1.5-2h7L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>{% endif %}
+              <span><strong>{{ record.farm.name }}</strong><small>{{ record.condition }} · {{ record.author.get_full_name|default:record.author.get_username }}</small></span>
+            </span>
+            <time class="days" datetime="{{ record.observed_on|date:'Y-m-d' }}">{{ record.observed_on|date:'M j' }}</time>
+          </a>
+        {% empty %}
+          <div class="empty"><strong>All caught up</strong><p>New observations appear here after enumerators sync them.</p></div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="surface ov-work" aria-labelledby="activity-title">
+      <header class="surface-head">
+        <h2 id="activity-title">Recent field work</h2>
+        <a href="{% url 'admin:field_fieldactivity_changelist' %}">All activities <span aria-hidden="true">→</span></a>
+      </header>
+      <div class="surface-body">
+        {% for activity in recent_activities %}
+          <a class="data-row" href="{% url 'admin:field_fieldactivity_change' activity.id %}">
+            <span><strong>{{ activity.get_activity_type_display }}{% if activity.quantity %} · {{ activity.quantity|quantity }} {{ activity.unit }}{% endif %}</strong><small>{{ activity.farm.name }} · {{ activity.author.get_full_name|default:activity.author.get_username }}</small></span>
+            <time class="days" datetime="{{ activity.performed_on|date:'Y-m-d' }}">{{ activity.performed_on|date:'M j' }}</time>
+          </a>
+        {% empty %}
+          <div class="empty"><strong>No field work logged yet</strong><p>Farm operators record land preparation, planting and harvests on their phones.</p></div>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="surface ov-harvests" aria-labelledby="harvest-title">
+      <header class="surface-head">
+        <h2 id="harvest-title">Upcoming harvests</h2>
+        <a href="{% url 'admin:field_croprecord_changelist' %}">All crops <span aria-hidden="true">→</span></a>
+      </header>
+      <div class="surface-body">
+        {% for crop in upcoming_harvests %}
+          <a class="data-row" href="{% url 'admin:field_croprecord_change' crop.id %}">
+            <span><strong>{{ crop.crop_type }}</strong><small>{{ crop.farm.name }} · {{ crop.variety }}</small></span>
+            <span class="date-stack">
+              <time datetime="{{ crop.expected_harvest_date|date:'Y-m-d' }}">{{ crop.expected_harvest_date|date:'M j' }}</time>
+              <small class="days{% if crop.days_left <= 7 %} is-due{% endif %}">{% if crop.days_left == 0 %}Today{% elif crop.days_left == 1 %}Tomorrow{% else %}In {{ crop.days_left }} days{% endif %}</small>
+            </span>
+          </a>
+        {% empty %}
+          <div class="empty"><strong>No harvests coming up</strong><p>Expected dates appear once <a href="{% url 'admin:field_croprecord_changelist' %}">crop records</a> have them.</p></div>
+        {% endfor %}
+      </div>
+    </section>
+
+    {% if overdue_count or unassigned_count %}
+    <section class="surface ov-attention" aria-labelledby="attention-title">
+      <header class="surface-head"><h2 id="attention-title">Needs attention</h2></header>
+      <div class="surface-body">
+        {% for crop in overdue_harvests %}
+          <a class="data-row" href="{% url 'admin:field_croprecord_change' crop.id %}">
+            <span><strong>{{ crop.crop_type }} on {{ crop.farm.name }}</strong><small>Expected {{ crop.expected_harvest_date|date:'M j' }}, no harvest recorded</small></span>
+            <span class="days is-late">{{ crop.days_late }} day{{ crop.days_late|pluralize }} late</span>
+          </a>
+        {% endfor %}
+        {% if overdue_count > overdue_harvests|length %}<p class="metric-note">{{ overdue_count }} overdue in all.</p>{% endif %}
+        {% for farm in unassigned_farms %}
+          <a class="data-row" href="{% url 'admin:field_farm_change' farm.id %}">
+            <span><strong>{{ farm.name }}</strong><small>No farm operator assigned, so no one can log its field work</small></span>
+            <span class="days">Assign <span aria-hidden="true">→</span></span>
+          </a>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

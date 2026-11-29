@@ -1,0 +1,14 @@
+{% if cl.search_fields %}
+<div id="toolbar">
+<form id="changelist-search" method="get" role="search" aria-label="Search {{ cl.opts.verbose_name_plural }}">
+<div>
+<label for="searchbar">Search {{ cl.opts.verbose_name_plural }}</label>
+<input type="search" name="{{ search_var }}" value="{{ cl.query }}" id="searchbar" placeholder="{{ cl.search_help_text|default:'Search' }}">
+<input type="submit" value="Search">
+{% if cl.query %}<span class="quiet">{{ cl.result_count }} result{{ cl.result_count|pluralize }} · <a href="?{% for key, value in cl.params.items %}{% if key != search_var %}{{ key }}={{ value|urlencode }}&amp;{% endif %}{% endfor %}">Clear search</a></span>{% endif %}
+{% for pair in cl.params.items %}
+    {% if pair.0 != search_var %}<input type="hidden" name="{{ pair.0 }}" value="{{ pair.1 }}">{% endif %}
+{% endfor %}
+</div>
+</form></div>
+{% endif %}

@@ -1,0 +1,39 @@
+{% extends "admin/delete_confirmation.html" %}
+{% load i18n admin_urls %}
+{# Plain-language delete: say what happens, and explain blocked deletes instead of listing raw objects. #}
+{% block breadcrumbs %}
+<ol class="breadcrumbs">
+  <li><a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a></li>
+  <li><a href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">{{ object }}</a></li>
+  <li aria-current="page">Delete</li>
+</ol>
+{% endblock %}
+{% block content_title %}<h1>{% if protected or perms_lacking %}{{ object }} can’t be deleted{% else %}Delete {{ object }}?{% endif %}</h1>{% endblock %}
+{% block delete_forbidden %}
+  <div class="confirm-panel">
+    <p>Deleting this {{ object_name }} would also remove records you don’t have permission to delete:</p>
+    <ul>{{ perms_lacking|unordered_list }}</ul>
+    <a class="button" href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">Back to {{ object_name }}</a>
+  </div>
+{% endblock %}
+{% block delete_protected %}
+  <div class="confirm-panel">
+    <p>Other records still depend on this {{ object_name }}, so deleting it would break their history. Remove or reassign these first:</p>
+    <ul>{{ protected|unordered_list }}</ul>
+    {% if opts.model_name == "user" %}<p class="help">To stop someone signing in, turn off <strong>Can sign in</strong> on their account instead.</p>{% endif %}
+    <a class="button" href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">Back to {{ object_name }}</a>
+  </div>
+{% endblock %}
+{% block delete_confirm %}
+  <form method="post" class="confirm-panel">{% csrf_token %}
+    <p>This permanently removes the {{ object_name }} “{{ object }}”. It can’t be undone.</p>
+    {% if deleted_objects.1 %}<p>These related items will be removed too:</p><ul>{{ deleted_objects.1|unordered_list }}</ul>{% endif %}
+    <input type="hidden" name="post" value="yes">
+    {% if is_popup %}<input type="hidden" name="{{ is_popup_var }}" value="1">{% endif %}
+    {% if to_field %}<input type="hidden" name="{{ to_field_var }}" value="{{ to_field }}">{% endif %}
+    <div class="confirm-actions">
+      <button type="submit" class="button danger">Delete {{ object_name }}</button>
+      <a class="cancel-link" href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">Keep it</a>
+    </div>
+  </form>
+{% endblock %}
