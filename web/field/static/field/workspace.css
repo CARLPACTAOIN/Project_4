@@ -345,6 +345,13 @@ a.data-row:hover strong { color: var(--forest-soft); text-decoration: underline;
   border-radius: var(--radius);
   background: var(--paper-deep);
 }
+.farm-map-hint {
+  position: absolute; inset: 0; z-index: 1000; display: grid; place-items: center; padding: var(--space-4);
+  background: rgb(0 0 0 / .45); color: #fff; font-size: 1.125rem; font-weight: 600; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity .2s ease;
+}
+.farm-map-hint.is-visible { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .farm-map-hint { transition: none; } }
 .farm-map-view > p { display: grid; place-items: center; height: 100%; padding: var(--space-4); text-align: center; color: var(--muted); }
 .farm-map-key {
   display: flex;

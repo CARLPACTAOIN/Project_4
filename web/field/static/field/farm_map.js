@@ -33,7 +33,8 @@
 
   // On touch screens one finger scrolls the page and two fingers move the map, so the map can't trap a scroll.
   const touch = window.matchMedia("(pointer: coarse)").matches;
-  const map = leaflet.map(container, { scrollWheelZoom: false, dragging: !touch });
+  // zoomSnap 0 lets a touchpad pinch zoom smoothly instead of in whole steps.
+  const map = leaflet.map(container, { scrollWheelZoom: false, dragging: !touch, zoomSnap: 0, zoomDelta: 1 });
   leaflet.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     // Django sends Referrer-Policy: same-origin; OSM tiles require a referer, so send just our origin.
@@ -71,4 +72,55 @@
     });
   }
   container.querySelector("p").remove();
+
+  // A touchpad pinch arrives as a wheel event with ctrlKey set (Chrome, Edge, Firefox), and so does
+  // Ctrl + scroll. Those zoom the map, not the page. A plain two-finger scroll keeps scrolling the page,
+  // with a short hint, so the map never traps the page.
+  const hint = document.createElement("div");
+  hint.className = "farm-map-hint";
+  hint.setAttribute("aria-hidden", "true");
+  hint.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "Pinch or \u2318 + scroll to zoom the map" : "Pinch or Ctrl + scroll to zoom the map";
+  container.append(hint);
+  let hintTimer;
+  function showHint() {
+    hint.classList.add("is-visible");
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hint.classList.remove("is-visible"), 1400);
+  }
+
+  function zoomBy(steps, clientX, clientY) {
+    const rect = container.getBoundingClientRect();
+    const point = leaflet.point(clientX - rect.left, clientY - rect.top);
+    const zoom = Math.min(map.getMaxZoom(), Math.max(map.getMinZoom(), map.getZoom() + steps));
+    map.setZoomAround(point, zoom, { animate: false });
+  }
+
+  container.addEventListener("wheel", (event) => {
+    if (!event.ctrlKey && !event.metaKey) {
+      showHint();
+      return;
+    }
+    event.preventDefault();
+    hint.classList.remove("is-visible");
+    // Pinch deltas are small and frequent; mouse-wheel deltas are about 100 per notch, or 3 in lines.
+    const pixels = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
+    zoomBy(Math.max(-1, Math.min(1, -pixels / 100)), event.clientX, event.clientY);
+  }, { passive: false });
+
+  // Safari on a Mac reports a touchpad pinch as gesture events instead of ctrl + wheel.
+  let gestureStart = null;
+  container.addEventListener("gesturestart", (event) => {
+    event.preventDefault();
+    gestureStart = map.getZoom();
+  });
+  container.addEventListener("gesturechange", (event) => {
+    event.preventDefault();
+    if (gestureStart === null) return;
+    const zoom = gestureStart + Math.log2(event.scale);
+    zoomBy(zoom - map.getZoom(), event.clientX, event.clientY);
+  });
+  container.addEventListener("gestureend", (event) => {
+    event.preventDefault();
+    gestureStart = null;
+  });
 })();
