@@ -21,6 +21,19 @@ class Farm(models.Model):
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     location_accuracy = models.DecimalField(max_digits=7, decimal_places=1, null=True, blank=True)
 
+    class Meta:
+        # Unknown (null) values are allowed; recorded ones must be plausible.
+        constraints = [
+            models.CheckConstraint(condition=models.Q(area__gt=0), name="farm_area_positive",
+                                   violation_error_message="Farm area must be greater than zero."),
+            models.CheckConstraint(condition=models.Q(latitude__gte=-90, latitude__lte=90), name="farm_latitude_range",
+                                   violation_error_message="Latitude must be between -90 and 90."),
+            models.CheckConstraint(condition=models.Q(longitude__gte=-180, longitude__lte=180), name="farm_longitude_range",
+                                   violation_error_message="Longitude must be between -180 and 180."),
+            models.CheckConstraint(condition=models.Q(location_accuracy__gte=0), name="farm_accuracy_not_negative",
+                                   violation_error_message="GPS accuracy cannot be negative."),
+        ]
+
     def __str__(self):
         return self.name
 
@@ -33,6 +46,12 @@ class CropRecord(models.Model):
     planting_date = models.DateField()
     expected_harvest_date = models.DateField()
     version = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(expected_harvest_date__gte=models.F("planting_date")), name="crop_harvest_after_planting",
+            violation_error_message="Expected harvest must be on or after planting.",
+        )]
 
     def __str__(self):
         return f"{self.crop_type} ({self.variety})"
@@ -56,6 +75,12 @@ class Observation(models.Model):
     review_status = models.CharField(max_length=20, choices=Status, default=Status.PENDING)
     correction_note = models.TextField(blank=True)
     version = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [models.CheckConstraint(
+            condition=models.Q(review_status__in=["pending_review", "needs_correction", "approved"]),
+            name="observation_status_valid",
+        )]
 
 
 class Receipt(models.Model):

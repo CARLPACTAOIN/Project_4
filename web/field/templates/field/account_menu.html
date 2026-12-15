@@ -1,0 +1,18 @@
+{% load farm_nav %}{# Account trigger and popover, shared by the desktop sidebar and the drawer. Expects `user` and `role`; once per page. #}
+{% with name=user.get_full_name|default:user.get_username %}<div class="account">
+  <button class="account-trigger" type="button" popovertarget="account-menu" aria-controls="account-menu">
+    <span class="account-avatar" aria-hidden="true">{{ name|initials }}</span>
+    <span class="account-copy"><span class="account-name"><span class="visually-hidden">Account: </span>{{ name }}</span><span class="account-role">{{ role }}</span></span>
+    <svg class="account-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4-4 4 4M8 14l4 4 4-4"/></svg>
+  </button>
+  <div class="account-menu" id="account-menu" popover role="group" aria-label="Account">
+    <p class="account-identity"><span>Signed in as</span><strong>{{ user.get_username }}</strong></p>
+    <div class="account-actions">
+      <a class="account-action" href="{% url 'admin:password_change' %}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10.5V8a5 5 0 0 1 10 0v2.5M5 10.5h14V20H5zM12 14v2.5"/></svg>Change password</a>
+      <form id="sign-out-form" method="post" action="{% url 'admin:logout' %}">
+        {% csrf_token %}
+        <button class="account-action" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5v16h9M10 12h10m-3.5-3.5L20 12l-3.5 3.5"/></svg>Sign out</button>
+      </form>
+    </div>
+  </div>
+</div>{% endwith %}

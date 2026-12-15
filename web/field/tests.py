@@ -76,7 +76,6 @@ class ObservationWorkflow(TestCase):
         phone_photo = self.api.get(detail + "photo/")
         self.assertEqual(phone_photo.status_code, 200)
         self.assertEqual(b"".join(phone_photo.streaming_content), image.getvalue())
-        phone_photo.close()
         self.assertEqual(APIClient().get(detail + "photo/").status_code, 401)
         bare_id = str(uuid.uuid4())
         bare = {"id": bare_id, "change_id": str(uuid.uuid4()), "condition": "Dry", "observed_on": "2026-11-27"}
@@ -90,7 +89,6 @@ class ObservationWorkflow(TestCase):
         photo_response = self.client.get(f"/review/photos/{record_id}/")
         self.assertEqual(photo_response.status_code, 200)
         self.assertEqual(b"".join(photo_response.streaming_content), image.getvalue())
-        photo_response.close()
         decision = {"id":record_id,"version":1,"decision":"needs_correction"}
         self.assertContains(self.client.post("/",decision),"Enter a correction note")
         self.assertEqual(self.client.post("/",dict(decision,note="Check leaf condition")).status_code,302)

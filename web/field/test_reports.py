@@ -113,7 +113,7 @@ class ReportsTests(TestCase):
         self.assertCountEqual([(row["Farm"], row["Operator"]) for row in rows],
                               [("'" + name, "'=Operator") for name in names])
 
-    def test_yield_sums_kg_per_cycle_and_excludes_sacks_and_missing_or_zero_areas(self):
+    def test_yield_sums_kg_per_cycle_and_excludes_sacks_and_missing_areas(self):
         farm = self.farm("Measured farm", area=2)
         old = self.crop(farm)
         self.harvest(old, 100, days_ago=10)
@@ -122,8 +122,8 @@ class ReportsTests(TestCase):
         self.harvest(current, 250)
         self.harvest(current, 12, "sacks")
         self.harvest(self.crop(self.farm("Sacks only", area=2)), 6, "sacks")
-        for area in (None, 0):
-            self.harvest(self.crop(self.farm(f"Area {area}", area=area)), 1000)
+        for number in range(2):
+            self.harvest(self.crop(self.farm(f"No area {number}")), 1000)
 
         response = self.report()
         rice, = response.context["crop_yields"]
@@ -134,7 +134,7 @@ class ReportsTests(TestCase):
         farm_rows = {row.name: row for row in response.context["farms"]}
         self.assertEqual(farm_rows[farm.name].yield_kg_ha, Decimal("200"))
         self.assertEqual(farm_rows[farm.name].harvest_sacks, Decimal("12"))
-        for name in ("Sacks only", "Area None", "Area 0"):
+        for name in ("Sacks only", "No area 0", "No area 1"):
             self.assertIsNone(farm_rows[name].yield_kg_ha)
         self.assertContains(response, "125 kg/ha average")
         self.assertContains(response, "Yield assumes the crop covers the whole farm area.")
@@ -219,7 +219,7 @@ class ReportsTests(TestCase):
     def test_data_quality_counts_missing_and_inaccurate_data(self):
         trusted = self.farm("Trusted", latitude=0, longitude=120, location_accuracy=30,
                             area=1, operator=self.admin)
-        inaccurate = self.farm("Low accuracy", latitude=14, longitude=120, location_accuracy="30.1", area=0)
+        inaccurate = self.farm("Low accuracy", latitude=14, longitude=120, location_accuracy="30.1")
         unknown = self.farm("Unknown accuracy", latitude=14, longitude=120, area=3)
         self.farm("Partial coordinates", latitude=14, location_accuracy=15)
         self.farm("No coordinates")

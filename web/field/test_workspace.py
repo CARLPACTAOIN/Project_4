@@ -13,6 +13,7 @@ from django.test import Client, SimpleTestCase, TestCase
 from django.urls import reverse
 
 from .models import CropRecord, Farm, FieldActivity, Observation
+from .templatetags.farm_nav import initials
 from .templatetags.farm_assets import farm_stylesheet
 
 
@@ -44,7 +45,7 @@ class WorkspaceStaticAssets(SimpleTestCase):
                 ("admin/css/base.css", "text/css"),
                 ("admin/js/theme.js", "text/javascript"),
                 ("field/landing.js", "text/javascript"),
-                ("field/sign_out.js", "text/javascript"),
+                ("field/account_menu.js", "text/javascript"),
                 ("field/fonts/instrument-sans.woff2", "font/woff2"),
                 ("field/brand/linang-mark.svg", "image/svg+xml"),
                 ("field/photos/nagacadan-terraces-1200.webp", "image/webp"),
@@ -97,6 +98,20 @@ class AdaptiveLayout(TestCase):
                 self.assertContains(page, '<b>3<span class="visually-hidden"> waiting</span></b>', html=True)
         self.client.logout()
         self.assertNotContains(self.client.get(reverse("admin:login")), "site-nav")
+
+    def test_account_menu_shows_identity_and_posts_sign_out(self):
+        page = self.client.get(reverse("overview"))
+        self.assertContains(page, 'popovertarget="account-menu"', count=1)
+        self.assertContains(page, f"<strong>{self.admin.get_username()}</strong>", html=True)
+        menu = page.content.decode().split('id="account-menu"', 1)[1].split("</form>", 1)[0]
+        self.assertIn(f'method="post" action="{reverse("admin:logout")}"', menu)
+        self.assertIn("csrfmiddlewaretoken", menu)
+
+    def test_account_initials(self):
+        for name, expected in (("review.demo", "RD"), ("Ana Maria Reyes", "AR"), ("linang", "L"),
+                               ("ana.reyes@farm.example", "AR"), ("Ana O’Neil", "AO"), ("a_b", "AB"), ("@", "")):
+            with self.subTest(name=name):
+                self.assertEqual(initials(name), expected)
 
     def test_review_shows_one_observation_only_when_opened(self):
         listing = self.client.get(reverse("review"))

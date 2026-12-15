@@ -5,7 +5,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.response import Response
 
-from .api import Change, available, error, page
+from .api import Change, available, error, filtered, page
 from .auth import MobileView, role
 from .models import ActivityReceipt, FieldActivity
 
@@ -47,7 +47,7 @@ class Activities(MobileView):
             if not record:
                 return error("record_not_found", "Activity unavailable.", 404)
             return Response(ActivityFields(record).data)
-        return page(request, records, ActivityFields)
+        return page(request, filtered(request, records, type="activity_type"), ActivityFields)
 
     def post(self, request, farm_id, record_id=None):
         if record_id:

@@ -27,6 +27,20 @@ def available(user):
     return farms.none()
 
 
+def filtered(request, records, **parameters):
+    """Apply the listed query parameters; blank or absent ones do not filter."""
+    for parameter, lookup in parameters.items():
+        if value := request.query_params.get(parameter, "").replace("\x00", ""):
+            records = records.filter(**{lookup: value})
+    return records
+
+
+def allow(method, valid):
+    """Views serve both a list and a record URL; reject methods the URL does not support."""
+    if not valid:
+        raise MethodNotAllowed(method)
+
+
 def page(request, records, fields=None):
     pager = PageNumberPagination()
     pager.page_size = 50
@@ -69,15 +83,17 @@ class FarmFields(serializers.ModelSerializer):
 
 class Farms(MobileView):
     def get(self, request, farm_id=None):
-        records = available(request.user).select_related("operator", "enumerator").filter(
-            name__icontains=request.query_params.get("search", ""))
+        records = available(request.user).select_related("operator", "enumerator")
+        if not farm_id:
+            records = filtered(request, records, search="name__icontains")
         if farm_id:
             farm = records.filter(pk=farm_id).first()
             return Response(FarmFields(farm).data) if farm else error("farm_access_lost", "Farm access has changed.", 403)
         return page(request, records, FarmFields)
 
     @transaction.atomic
-    def post(self, request):
+    def post(self, request, farm_id=None):
+        allow("POST", not farm_id)
         get_user_model().objects.select_for_update().get(pk=request.user.pk)
         if role(request.user) != "Field Enumerator":
             return error("forbidden", "Only enumerators can register farms.", 403)
@@ -94,7 +110,8 @@ class Farms(MobileView):
         return Response(FarmFields(fields.save(enumerator=request.user)).data, status=201)
 
     @transaction.atomic
-    def patch(self, request, farm_id):
+    def patch(self, request, farm_id=None):
+        allow("PATCH", farm_id)
         farm = available(request.user).select_for_update().filter(pk=farm_id).first()
         if not farm:
             return error("farm_access_lost", "Farm access has changed.", 403)
@@ -107,7 +124,8 @@ class Farms(MobileView):
             return error("validation_error", "Farm ID cannot change.", 400)
         return Response(FarmFields(fields.save()).data)
 
-    def delete(self, request, farm_id):
+    def delete(self, request, farm_id=None):
+        allow("DELETE", farm_id)
         if not request.user.is_superuser:
             return error("forbidden", "Only administrators can delete farms.", 403)
         farm = Farm.objects.filter(pk=farm_id).first()
@@ -144,14 +162,14 @@ class Crops(MobileView):
         if record_id:
             record = records.filter(pk=record_id).first()
             return Response(CropFields(record).data) if record else error("record_not_found", "Crop record unavailable.", 404)
-        pager = PageNumberPagination()
-        pager.page_size = 50
-        return pager.get_paginated_response(CropFields(pager.paginate_queryset(records, request), many=True).data)
+        return page(request, filtered(request, records, search="crop_type__icontains"), CropFields)
 
-    def post(self, request, farm_id):
+    def post(self, request, farm_id, record_id=None):
+        allow("POST", not record_id)
         return self.write(request, farm_id)
 
-    def patch(self, request, farm_id, record_id):
+    def patch(self, request, farm_id, record_id=None):
+        allow("PATCH", record_id)
         return self.write(request, farm_id, record_id)
 
     @transaction.atomic
@@ -190,7 +208,8 @@ class Crops(MobileView):
         CropReceipt.objects.create(user=request.user, change_id=change["change_id"], crop=saved, version=saved.version)
         return Response(CropFields(saved).data, status=200 if record else 201)
 
-    def delete(self, request, farm_id, record_id):
+    def delete(self, request, farm_id, record_id=None):
+        allow("DELETE", record_id)
         if not request.user.is_superuser:
             return error("forbidden", "Only administrators can delete crop records.", 403)
         record = CropRecord.objects.filter(pk=record_id, farm_id=farm_id).first()
@@ -236,9 +255,7 @@ class Observations(MobileView):
         if record_id:
             record = records.filter(pk=record_id).first()
             return Response(Fields(record).data) if record else error("record_not_found", "Observation unavailable.", 404)
-        pager = PageNumberPagination()
-        pager.page_size = 50
-        return pager.get_paginated_response(Fields(pager.paginate_queryset(records, request), many=True).data)
+        return page(request, filtered(request, records, status="review_status", search="condition__icontains"), Fields)
 
     def post(self, request, farm_id, record_id=None):
         if record_id:

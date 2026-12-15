@@ -10,10 +10,13 @@
   if (drawer && opener) {
     const root = document.documentElement;
     const close = drawer.querySelector("[data-nav-close]");
+    const menu = drawer.querySelector("[popover]"); // Account menu
+    const menuIsOpen = () => Boolean(menu?.hidePopover) && menu.matches(":popover-open");
     const isOpen = () => root.classList.contains("nav-open");
 
     const setOpen = (open, moveFocus = true) => {
       if (open === isOpen()) return;
+      if (!open && menuIsOpen()) menu.hidePopover();
       root.classList.toggle("nav-open", open);
       opener.setAttribute("aria-expanded", String(open));
       // Everything behind the drawer is out of reach while it is open.
@@ -23,7 +26,7 @@
       if (open) {
         drawer.setAttribute("role", "dialog");
         drawer.setAttribute("aria-modal", "true");
-        drawer.scrollTop = 0;
+        drawer.querySelector("nav").scrollTop = 0;
         close.focus();
       } else {
         drawer.removeAttribute("role");
@@ -37,7 +40,8 @@
     document.querySelector("[data-nav-backdrop]").addEventListener("click", () => setOpen(false));
     document.addEventListener("keydown", (event) => {
       if (!isOpen() || document.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") setOpen(false);
+      // The first Escape closes the account menu, the next one the drawer.
+      if (event.key === "Escape" && !menuIsOpen()) setOpen(false);
       if (event.key !== "Tab") return;
       const stops = [...drawer.querySelectorAll("a[href], button")].filter((element) => element.getClientRects().length);
       const edge = event.shiftKey ? stops[0] : stops.at(-1);

@@ -43,13 +43,14 @@ ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 if host := os.environ.get("PROJECT4_HOST"):
     ALLOWED_HOSTS.append(host)
     CSRF_TRUSTED_ORIGINS = [f"https://{host}"]
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = Path(os.environ.get("PROJECT4_MEDIA_ROOT") or BASE_DIR / "media")
 
 
 # Application definition
 
 INSTALLED_APPS = [
     "rest_framework",
+    "drf_spectacular_sidecar",  # Swagger UI files, so the API page works offline
     "field",
     'django.contrib.admin',
     'django.contrib.auth',
@@ -105,6 +106,9 @@ DATABASES = {
 }
 if "test" in sys.argv and not os.getenv("PROJECT4_TEST_POSTGRES"):
     DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+
+
+REST_FRAMEWORK = {"EXCEPTION_HANDLER": "field.auth.api_errors"}
 
 
 # Password validation

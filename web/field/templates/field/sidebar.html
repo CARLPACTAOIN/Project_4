@@ -21,14 +21,7 @@
       <a href="{% url 'admin:auth_user_changelist' %}"{% if section == 'team' %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9c.5-3.5 3-5.5 6-5.5s5.5 2 6 5.5M16 4.5a3.5 3.5 0 0 1 0 6.5m2 3.5c1.6.8 2.7 2.6 3 5.5"/></svg><span>Team</span></a>
     </div>
   </nav>
-  <div class="account">
-    <span class="account-avatar" aria-hidden="true">{{ request.user.get_username|first|upper }}</span>
-    <span class="account-copy"><small>Administrator</small><a href="{% url 'admin:password_change' %}" title="Change your password"><strong>{{ request.user.get_full_name|default:request.user.get_username }}</strong></a></span>
-    <form id="sign-out-form" method="post" action="{% url 'admin:logout' %}">
-      {% csrf_token %}
-      <button type="submit" aria-label="Sign out {{ request.user.get_username }}">Sign out</button>
-    </form>
-  </div>
+  {% include "field/account_menu.html" with user=request.user role="Administrator" %}
 </aside>
 <dialog id="sign-out-dialog" class="confirm-dialog" aria-labelledby="sign-out-title" aria-describedby="sign-out-text">
   <div class="confirm-body">
@@ -40,5 +33,5 @@
     </div>
   </div>
 </dialog>
-<script defer src="{% static 'field/sign_out.js' %}"></script>
+<script defer src="{% farm_stylesheet 'field/account_menu.js' %}"></script>
 <script defer src="{% farm_stylesheet 'field/app_shell.js' %}"></script>

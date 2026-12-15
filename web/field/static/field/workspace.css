@@ -160,11 +160,11 @@
 .sidebar {
   --focus: var(--harvest);
   position: sticky; top: 0; align-self: start;
-  height: 100dvh; display: flex; flex-direction: column; gap: 2rem; overflow-y: auto;
+  height: 100dvh; display: flex; flex-direction: column; gap: 2rem;
   padding: 1.5rem .875rem 1rem; background: var(--forest); color: #f7f7f2;
   font: 1rem/1.6 var(--font-ui);
 }
-.sidebar :is(.brand, .brand span, .account strong) { color: #fff; }
+.sidebar :is(.brand, .brand span) { color: #fff; }
 .sidebar-brand { padding-inline: .625rem; }
 /* Parts that exist only on smaller screens; the adaptive tiers turn them on. */
 .topbar, .nav-backdrop, .nav-close, .review-steps, .metric-go, .options-label, .touch-only { display: none; }
@@ -173,7 +173,8 @@
 .nav-close:hover { color: #fff; background: rgb(255 255 255 / .07); }
 .nav-close svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 @media (pointer: coarse) { .touch-only { display: flex; } }
-.sidebar nav { display: grid; gap: 1.5rem; }
+/* Links scroll on short screens while the brand and account stay put; the bleed keeps the page marker unclipped. */
+.sidebar nav { flex: 1; min-height: 0; display: grid; align-content: start; gap: 1.5rem; margin-inline: -.875rem; padding: .375rem .875rem; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .24) transparent; }
 .nav-group { display: grid; gap: .125rem; }
 .nav-label { padding: 0 .75rem .375rem; color: #9fb8a8; font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .sidebar nav a {
@@ -187,15 +188,62 @@
 .sidebar nav a[aria-current=page] { color: #fff; background: rgb(255 255 255 / .12); font-weight: 650; }
 .sidebar nav a[aria-current=page]::before { content: ""; position: absolute; left: -.875rem; top: .625rem; bottom: .625rem; width: 3px; background: var(--harvest); }
 .sidebar nav a[aria-current=page] svg { color: var(--harvest); }
-.account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .625rem; align-items: center; margin-top: auto; padding: 1rem .5rem 0; border-top: 1px solid rgb(255 255 255 / .16); }
-.account-avatar { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-xs); background: var(--harvest-soft); color: var(--forest); font-weight: 800; }
-.account-copy { min-width: 0; }
-.account-copy :is(small, strong) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-copy small { color: #b5c9bc; font-size: var(--text-xs); }
-.account-copy strong { font-size: var(--text-sm); }
-.account-copy a { color: inherit; text-decoration: none; }
-.account-copy a:hover strong { text-decoration: underline; }
-.account button { min-width: 44px; min-height: 44px; padding: 0; border: 0; color: #d3e0d7; background: transparent; font-size: var(--text-sm); text-decoration: underline; text-underline-offset: .2em; }
+/* Account: one full-width row pinned to the foot of the sidebar, opening a popover above it. The avatar
+   shares the brand mark's size, corner and left edge, so the sidebar starts and ends on the same tile. */
+.account { flex: none; margin-top: auto; padding-top: .75rem; border-top: 1px solid rgb(255 255 255 / .12); }
+.account-trigger {
+  anchor-name: --account;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem; align-items: center;
+  width: 100%; min-height: 3.5rem; padding: .5rem .625rem; border: 0; border-radius: var(--radius-sm);
+  color: #fff; background: transparent; text-align: start;
+}
+.account-trigger:hover { background: rgb(255 255 255 / .07); }
+.account-trigger:active, .account:has(:popover-open) .account-trigger { background: rgb(255 255 255 / .12); }
+.farm-ui .account-trigger:focus-visible { outline-width: 2px; outline-offset: -2px; }
+.account-avatar {
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: .5rem;
+  color: var(--harvest); background: var(--linang-forest-900);
+  font: 600 var(--text-sm)/1 var(--font-display); letter-spacing: .02em;
+}
+.account-copy { display: grid; gap: .125rem; min-width: 0; }
+.account-name, .account-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-name { font-size: .9375rem; font-weight: 600; line-height: 1.25rem; }
+.account-role { color: #b5c9bc; font-size: var(--text-xs); line-height: 1rem; }
+.account svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.account-chevron { width: 1.125rem; height: 1.125rem; color: #9fb8a8; }
+:is(.account-trigger:hover, .account:has(:popover-open)) .account-chevron { color: #fff; }
+.account-menu {
+  --focus: var(--linang-harvest-600);
+  position: fixed; inset: auto auto 5.25rem .875rem; width: 14.25rem; margin: 0; padding: 0;
+  max-height: calc(100dvh - 6rem); overflow: auto;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
+}
+@supports (anchor-name: --account) and (width: anchor-size(width)) {
+  .account-menu {
+    position-anchor: --account; inset: auto auto calc(anchor(top) + .5rem) anchor(left);
+    width: anchor-size(width);
+  }
+}
+.account-identity { display: grid; padding: .75rem .875rem; border-bottom: 1px solid var(--line); line-height: 1.25rem; }
+.account-identity span { color: var(--muted); font-size: var(--text-xs); }
+.account-identity strong { font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.account-actions { padding: .25rem; }
+.account .account-action { /* outranks .farm-ui button */
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 44px; padding: .5rem .625rem;
+  border: 0; border-radius: var(--radius-xs); color: var(--ink); background: transparent;
+  font-size: var(--text-sm); line-height: 1.25rem; text-align: start; text-decoration: none;
+}
+.account-action svg { flex: none; width: 1.125rem; height: 1.125rem; color: var(--muted); }
+.account-action:hover { background: var(--paper); }
+.account-action:active { background: var(--paper-deep); }
+.farm-ui .account-action:focus-visible { outline-width: 2px; outline-offset: -2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .account-trigger, .account-action { transition: background-color var(--duration-fast) ease-out; }
+  .account-menu:popover-open { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
+  @starting-style { .account-menu:popover-open { opacity: 0; transform: translateY(.25rem); } }
+}
+@media (forced-colors: active) { .account-avatar { border: 1px solid; } }
 /* Padding sits on .confirm-body so a click landing on the dialog itself is a backdrop click. */
 .confirm-dialog { width: min(26rem, calc(100% - 2rem)); margin: auto; padding: 0; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
 .confirm-dialog::backdrop { background: rgb(14 42 31 / .55); }
@@ -560,11 +608,12 @@ a.data-row:hover strong { color: var(--forest-soft); text-decoration: underline;
   .sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 50;
     width: min(19rem, 86vw); gap: var(--space-5);
-    padding-top: .375rem; overscroll-behavior: contain;
+    padding-top: .375rem;
     visibility: hidden; transform: translateX(-100%);
   }
   .sidebar-brand { display: flex; align-items: center; justify-content: space-between; padding-right: 0; }
   .nav-close { display: grid; }
+  .sidebar nav { overscroll-behavior: contain; }
   .sidebar nav a { min-height: 48px; font-size: var(--text-md); }
   .nav-backdrop { position: fixed; inset: 0; z-index: 40; display: block; visibility: hidden; background: rgb(14 42 31 / .55); opacity: 0; }
   .nav-open { overflow: hidden; }

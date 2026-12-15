@@ -8,7 +8,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.views import APIView
+from rest_framework.views import APIView, exception_handler
 
 from .models import Session
 
@@ -35,14 +35,23 @@ class Bearer(BaseAuthentication):
         return session.user, session
 
 
+def api_errors(exc, context):
+    """Give errors raised by DRF the same code and message body as the views' own errors."""
+    response = exception_handler(exc, context)
+    if response is None:
+        return None
+    if response.status_code == 401:
+        response.data = {"code": "session_invalid", "message": "Sign in again to sync."}
+    else:
+        detail = getattr(exc, "detail", None)
+        code = {400: "validation_error", 403: "forbidden", 404: "record_not_found"}.get(
+            response.status_code, getattr(detail, "code", "error"))
+        response.data = {"code": code, "message": str(detail or "The request could not be completed.")}
+    return response
+
+
 class MobileView(APIView):
     authentication_classes = [Bearer]
-
-    def handle_exception(self, exc):
-        response = super().handle_exception(exc)
-        if response.status_code == 401:
-            response.data = {"code": "session_invalid", "message": "Sign in again to sync."}
-        return response
 
 
 class Login(APIView):
@@ -50,7 +59,12 @@ class Login(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        user = authenticate(username=request.data.get("username"), password=request.data.get("password"))
+        data = request.data if hasattr(request.data, "get") else {}
+        username, password = data.get("username"), data.get("password")
+        valid = isinstance(username, str) and isinstance(password, str)
+        # PostgreSQL does not accept null characters in text.
+        valid = valid and "\x00" not in username
+        user = authenticate(username=username, password=password) if valid else None
         if not user or not role(user):
             return Response({"code": "session_invalid", "message": "Check your username and password."}, status=401)
         token = secrets.token_urlsafe(40)

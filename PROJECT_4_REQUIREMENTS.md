@@ -1,6 +1,6 @@
 # Project 4: Agricultural Field Data Collection and Farm Monitoring System
 
-**Source:** `capstone-projects-finals.pdf`, pages 1, 5–6, and 8–9. This document consolidates the selected project and all applicable shared requirements. Projects 1, 2, 3, and 5 are excluded. The requirements below are taken from the assignment brief; no additional mandatory features or implementation decisions have been introduced.
+**Source:** `capstone-projects-finals.pdf`, pages 1, 5–6, and 8–9. This document consolidates the selected project and all applicable shared requirements. Projects 1, 2, 3, and 5 are excluded. The requirements below are taken from the assignment brief; no additional mandatory features or implementation decisions have been introduced. The documentation requirements reflect the reduced scope later communicated by the instructor.
 
 ## 1. Project Description
 
@@ -57,8 +57,8 @@ Field enumerators register farms, capture coordinates and photos, complete forms
 - [ ] Flutter Android app with local SQLite persistence
 - [ ] Synchronization and conflict-resolution functionality
 - [ ] Administrative reports
-- [ ] Architecture, database and API specifications
-- [ ] Offline and reconnection test evidence, APK and source repository
+- [ ] System architecture diagram, ERD, data dictionary and API endpoint documentation
+- [ ] Tested offline and reconnection behavior, APK and source repository
 
 ## 7. Project-Specific Student Completion Checklist
 
@@ -106,15 +106,14 @@ These minimum requirements also apply to Project 4. Faculty evaluators should ve
 
 ### 8.3 Documentation and Quality Assurance Checklist
 
-- [ ] Approved scope, problem statement and measurable objectives
-- [ ] Software Requirements Specification (SRS)
+- [ ] Approved project scope, problem statement and measurable objectives
 - [ ] Use-case model with essential use-case descriptions
-- [ ] System architecture diagram, ERD and data dictionary
-- [ ] Interface wireframes and API endpoint documentation
-- [ ] Backend, web and Flutter source code under Git
-- [ ] Functional, integration and authorization test results
-- [ ] Deployment/installation guide and user manual
-- [ ] End-to-end demonstration with representative sample records
+- [ ] API endpoint documentation
+- [ ] System architecture diagram
+- [ ] Entity Relationship Diagram (ERD)
+- [ ] Data dictionary
+- [ ] Backend, web and Flutter source code under Git version control
+- [ ] End-to-end demonstration with representative sample records already entered in the system; populate it with as much data as possible
 
 ## 9. Final Capstone Submission Package
 
@@ -124,11 +123,11 @@ These minimum requirements also apply to Project 4. Faculty evaluators should ve
 | Backend and web source | Django application, requirements/dependency file and configuration example |
 | API implementation | Working DRF endpoints and API documentation |
 | Flutter source and APK | Complete mobile source and installable Android release |
-| Database | Models, migrations and non-sensitive sample data |
+| Database | Models, migrations and extensive non-sensitive sample data |
 | Design documents | Architecture, ERD, data dictionary and use cases |
-| Test records | Results for core functionality, integration and access controls |
+| Testing | Core functionality, integration and access controls tested; no formal test-results document required |
 | Deployment | Accessible backend and reliable phone-to-server connection |
-| Git repository | Complete project history, README and setup instructions |
+| Git repository | Complete project history and README |
 | Demonstration | Live complete transaction across Flutter, API, PostgreSQL and Django admin |
 
 ## 10. Evaluation Rubric
@@ -144,6 +143,8 @@ These minimum requirements also apply to Project 4. Faculty evaluators should ve
 | Deployment and Demonstration | 5% | Working deployment and verified end-to-end transaction. |
 | **TOTAL** | **100%** | |
 
+**Note:** The original rubric is preserved because no updated rubric has been provided. Its references to documented tests, specifications and guidance do not reinstate documentation deliverables removed from Sections 8.3 and 9.
+
 ## 11. Mandatory Acceptance Demonstration
 
 A student must initiate a transaction using Flutter, submit it through DRF, persist the result in PostgreSQL, process or verify it through the Django web interface, and observe the updated result in Flutter. All critical functional and security checks must pass before final acceptance.
@@ -157,4 +158,4 @@ A student must initiate a transaction using Flutter, submit it through DRF, pers
 
 ## 12. Implementation Decisions Not Specified in the Brief
 
-The source does not prescribe exact database tables, API URLs, package versions, synchronization protocol, conflict-resolution policy, offline authentication behavior, hosting provider, UI design, or development schedule. These are implementation decisions to define separately in the SRS or technical design. They must satisfy the mandatory requirements above.
+The source does not prescribe exact database tables, API URLs, package versions, synchronization protocol, conflict-resolution policy, offline authentication behavior, hosting provider, UI design, or development schedule. These are implementation decisions to define separately in the project's design documents. They must satisfy the mandatory requirements above.

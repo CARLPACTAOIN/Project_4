@@ -28,6 +28,13 @@ def nav_section(request):
     return next((section for prefix, section in SECTIONS.items() if name.startswith(prefix)), "")
 
 
+@register.filter
+def initials(name):
+    """One or two letters for an account avatar: "Ana Reyes" and "ana.reyes" both give AR."""
+    words = [word for word in re.split(r"[\s._+]+", str(name).split("@")[0]) if word]
+    return "".join(word[0] for word in words[:1] + words[1:][-1:]).upper()
+
+
 @register.simple_tag(takes_context=True)
 def filter_chips(context, cl, spec):
     """Return a list filter's choices as (label, url, selected) for rendering as chips."""

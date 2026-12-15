@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.urls import path
-from field import activities, api, auth, reports, review
+from field import activities, api, auth, openapi, reports, review
 
 urlpatterns = [
     path("", review.overview, name="overview"),
@@ -9,6 +9,8 @@ urlpatterns = [
     path("reports/", reports.summary, name="reports"),
     path("reports/farms.csv", reports.reports_csv, name="reports-csv"),
     path("admin/", admin.site.urls),
+    path("api/docs/", openapi.docs, name="api-docs"),
+    path("api/openapi.json", openapi.schema, name="api-schema"),
     path("api/v1/auth/login/", auth.Login.as_view()),
     path("api/v1/auth/logout/", auth.Logout.as_view()),
     path("api/v1/sync/scope/", api.Scope.as_view()),

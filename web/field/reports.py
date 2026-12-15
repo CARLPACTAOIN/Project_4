@@ -180,6 +180,11 @@ def farm_report_rows(today, since, harvest_entries, latest_yield_by_farm):
     return farms
 
 
+def plain(total):
+    """A harvest total without trailing zeros, which PostgreSQL adds and SQLite does not."""
+    return None if total is None else format(total.normalize(), "f")
+
+
 def csv_cell(value):
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + value
@@ -214,7 +219,7 @@ def reports_csv(request):
         writer.writerow(map(csv_cell, (
             farm.name, (operator.get_full_name() or operator.get_username()) if operator else None,
             farm.area, farm.latitude, farm.longitude, farm.location_accuracy, "Yes" if trusted else "No",
-            farm.yield_kg_ha, farm.harvest_kg, farm.harvest_sacks, farm.growing, farm.recent, farm.last_activity,
+            farm.yield_kg_ha, plain(farm.harvest_kg), plain(farm.harvest_sacks), farm.growing, farm.recent, farm.last_activity,
         )))
     return response
 
