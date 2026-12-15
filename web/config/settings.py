@@ -26,7 +26,13 @@ load_dotenv(BASE_DIR / ".env")
 # SECURITY WARNING: keep the secret key used in production secret!
 from django.core.management.utils import get_random_secret_key
 
+# Vercel sets VERCEL=1 in its build and functions.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
+if not SECRET_KEY and ON_VERCEL:
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("Set DJANGO_SECRET_KEY in the Vercel project's environment variables.")
 if not SECRET_KEY:
     key_file = BASE_DIR / ".django-secret"
     try:
@@ -39,10 +45,18 @@ if not SECRET_KEY:
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = False
 
-ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
-if host := os.environ.get("PROJECT4_HOST"):
-    ALLOWED_HOSTS.append(host)
-    CSRF_TRUSTED_ORIGINS = [f"https://{host}"]
+# PROJECT4_HOST takes one or more comma-separated hostnames, without https://.
+# On Vercel, the deployment, branch and production URLs are added automatically.
+_hosts = os.environ.get("PROJECT4_HOST", "").split(",")
+_hosts += [os.environ.get(name, "") for name in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL")]
+_hosts = list(dict.fromkeys(host.strip() for host in _hosts if host.strip()))
+ALLOWED_HOSTS = ["localhost", "127.0.0.1", *_hosts]
+CSRF_TRUSTED_ORIGINS = [f"https://{host}" for host in _hosts]
+if ON_VERCEL:
+    # Vercel terminates HTTPS and forwards the original scheme.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 MEDIA_ROOT = Path(os.environ.get("PROJECT4_MEDIA_ROOT") or BASE_DIR / "media")
 
 
@@ -102,6 +116,12 @@ DATABASES = {
         'PASSWORD': os.getenv('PGPASSWORD', ''),
         'HOST': os.getenv('PGHOST', 'localhost'),
         'PORT': os.getenv('PGPORT', '5432'),
+        # Serverless functions should not hold connections open between requests.
+        'CONN_MAX_AGE': 0,
+        # Neon's pooled host runs PgBouncer in transaction mode, which breaks server-side cursors.
+        'DISABLE_SERVER_SIDE_CURSORS': True,
+        # libpq also reads PGSSLMODE; Neon needs "require".
+        'OPTIONS': {'sslmode': os.getenv('PGSSLMODE', 'prefer')},
     }
 }
 if "test" in sys.argv and not os.getenv("PROJECT4_TEST_POSTGRES"):
@@ -150,6 +170,17 @@ LOGOUT_REDIRECT_URL = '/admin/login/?next=/'
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Vercel runs collectstatic during the build when STATIC_ROOT is set.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Observation photos: a private Vercel Blob store when its token is set, else MEDIA_ROOT on disk.
+STORAGES = {
+    'default': {
+        'BACKEND': 'field.storage.VercelBlobStorage' if os.getenv('BLOB_READ_WRITE_TOKEN')
+        else 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
 # Serve app and Django admin assets when running directly from the checkout.
 WHITENOISE_USE_FINDERS = True
 

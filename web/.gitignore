@@ -4,3 +4,4 @@ __pycache__/
 /.django-secret
 /.env
 /.env.demo
+/staticfiles/
