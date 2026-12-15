@@ -27,7 +27,7 @@ void main() {
 
 const server = String.fromEnvironment(
   'API_ORIGIN',
-  defaultValue: 'https://satisfactory-flo-inarguably.ngrok-free.dev',
+  defaultValue: 'https://linang-beta.vercel.app',
 );
 
 class FieldApp extends StatelessWidget {
