@@ -33,6 +33,48 @@ OPERATORS = [
 FARM_FIRST = ["Maligaya", "San Isidro", "Bagong Silang", "Mabini", "Luntian", "Masagana", "Santa Rita",
               "Talavera", "Bukang Liwayway", "Pag-asa", "Sampaguita", "Narra"]
 FARM_SECOND = ["Farm", "Fields", "Homestead", "Family Farm"]
+# Inland farming towns, as (latitude, longitude) of the town area. About 70% of farms are
+# in Mindanao, mostly SOCCSKSARGEN (Region 12); the rest are spread over other farm provinces.
+MINDANAO_TOWNS = [
+    (6.502, 124.847),  # Koronadal, South Cotabato
+    (6.330, 124.950),  # Tupi, South Cotabato
+    (6.620, 124.750),  # Tantangan, South Cotabato
+    (6.420, 124.780),  # Banga, South Cotabato
+    (6.370, 124.745),  # Surallah, South Cotabato
+    (6.520, 124.660),  # Norala, South Cotabato
+    (6.220, 125.060),  # Polomolok, South Cotabato
+    (6.630, 124.605),  # Isulan, Sultan Kudarat
+    (6.690, 124.680),  # Tacurong, Sultan Kudarat
+    (6.720, 124.520),  # Esperanza, Sultan Kudarat
+    (7.190, 124.530),  # Midsayap, Cotabato
+    (7.110, 124.820),  # Kabacan, Cotabato
+    (6.950, 124.880),  # M'lang, Cotabato
+    (7.010, 125.090),  # Kidapawan, Cotabato
+    (7.280, 124.420),  # Pigcawayan, Cotabato
+    (6.260, 125.280),  # Malungon, Sarangani
+    (7.906, 125.094),  # Valencia, Bukidnon
+    (6.750, 125.300),  # Digos (inland), Davao del Sur
+]
+OTHER_TOWNS = [
+    (15.716, 120.904),  # Science City of Munoz, Nueva Ecija
+    (17.148, 121.889),  # Ilagan, Isabela
+    (15.980, 120.570),  # Urdaneta, Pangasinan
+    (15.480, 120.600),  # Tarlac City, Tarlac
+    (13.580, 123.300),  # Pili, Camarines Sur
+    (10.940, 122.630),  # Pototan, Iloilo
+    (10.420, 122.930),  # La Carlota, Negros Occidental
+    (9.820, 124.200),   # Carmen, Bohol
+    (11.190, 124.570),  # Kananga, Leyte
+]
+
+
+def demo_location(i):
+    """Farm i's location: 34 of the 48 farms in Mindanao, jittered up to about 2.5 km from a town."""
+    rng = random.Random(f"farm-location-{i}")
+    towns = MINDANAO_TOWNS if (i * 7) % 48 < 34 else OTHER_TOWNS
+    lat, lon = towns[rng.randrange(len(towns))]
+    return (Decimal(round(lat * 1e6) + rng.randrange(-22000, 22000)).scaleb(-6),
+            Decimal(round(lon * 1e6) + rng.randrange(-22000, 22000)).scaleb(-6))
 # crop: (varieties, days to harvest, (min, max) kg per hectare, can be recorded in sacks)
 CROPS = {
     "Rice": (["NSIC Rc222", "NSIC Rc216", "NSIC Rc160"], 112, (3800, 5600), True),
@@ -129,8 +171,8 @@ class Command(BaseCommand):
                 # The last two farms are newly registered and still await an operator.
                 operator=None if i >= 46 else operators[i % len(operators)],
                 area=Decimal(self.rng.randrange(400, 4500)).scaleb(-3),
-                latitude=Decimal(self.rng.randrange(15520000, 15760000)).scaleb(-6),
-                longitude=Decimal(self.rng.randrange(120860000, 121020000)).scaleb(-6),
+                latitude=demo_location(i)[0],
+                longitude=demo_location(i)[1],
                 location_accuracy=Decimal(self.rng.randrange(350, 800) if i % 11 == 5
                                           else self.rng.randrange(30, 180)).scaleb(-1),
             ))
