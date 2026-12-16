@@ -160,8 +160,28 @@
 .signin-mobile svg { width: 1.25rem; height: 1.25rem; margin-top: .1rem; fill: none; stroke: var(--forest-soft); stroke-width: 1.6; stroke-linecap: round; }
 .signin-mobile strong { color: var(--forest); font-weight: 650; }
 .signin-mobile p { margin: 0; }
-.signin-mobile-links { grid-column: 2; }
-.signin-mobile-links a { color: var(--forest); font-weight: 650; text-underline-offset: .15em; }
+.app-download {
+  grid-column: 2;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: .5rem .875rem .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--forest);
+  font-weight: 650;
+  text-decoration: none;
+}
+.app-download svg { width: 1.125rem; height: 1.125rem; margin: 0; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.app-download-size { color: var(--muted); font-weight: 500; font-size: var(--text-xs, .8125rem); padding-left: var(--space-2); border-left: 1px solid var(--line); }
+.app-download:hover { border-color: var(--forest-soft); background: var(--forest-tint); }
+.app-download:hover svg { transform: translateY(1px); }
+.app-download:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.app-download span { white-space: nowrap; }
+@media (max-width: 30rem) { .app-download { grid-column: 1 / -1; } }
 
 .landing-credit {
   grid-column: 2;
@@ -182,6 +202,8 @@
   .signin { animation-delay: 60ms; }
   .landing-photo img { animation: landing-settle 1400ms var(--ease-out) both; }
   .password-toggle { transition: background-color var(--duration-fast) ease-out; }
+  .app-download { transition: background-color var(--duration-fast) ease-out, border-color var(--duration-fast) ease-out; }
+  .app-download svg { transition: transform var(--duration-fast) var(--ease-out); }
 }
 @keyframes landing-rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes landing-settle { from { transform: scale(1.04); } }
