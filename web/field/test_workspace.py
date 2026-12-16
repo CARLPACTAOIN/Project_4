@@ -198,7 +198,7 @@ class WorkspacePages(TestCase):
         self.assertContains(landing, "<title>Sign in · Linang</title>", html=True)
         self.assertContains(landing, 'aria-label="Linang"')
         self.assertContains(landing, static("field/brand/linang-mark.svg"))
-        self.assertContains(landing, "Their accounts sign in on the app, not here.")
+        self.assertContains(landing, "For field enumerators and farm operators")
         self.assertContains(landing, "releases/latest/download/Linang.apk")
         self.assertContains(landing, 'autocomplete="current-password"')
         self.assertContains(landing, "https://creativecommons.org/licenses/by/2.0/")
