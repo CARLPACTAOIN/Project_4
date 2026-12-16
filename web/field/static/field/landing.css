@@ -159,6 +159,9 @@
 }
 .signin-mobile svg { width: 1.25rem; height: 1.25rem; margin-top: .1rem; fill: none; stroke: var(--forest-soft); stroke-width: 1.6; stroke-linecap: round; }
 .signin-mobile strong { color: var(--forest); font-weight: 650; }
+.signin-mobile p { margin: 0; }
+.signin-mobile-links { grid-column: 2; }
+.signin-mobile-links a { color: var(--forest); font-weight: 650; text-underline-offset: .15em; }
 
 .landing-credit {
   grid-column: 2;
